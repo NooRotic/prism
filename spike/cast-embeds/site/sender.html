@@ -1,0 +1,110 @@
+<!doctype html>
+<!-- THROWAWAY SPIKE: starts the Twitch / YouTube embed test on a Chromecast and collects its log. Not product code.
+     The receiver app comes from ?app=<id> (a lab app whose receiver address is this folder's index.html). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PRISM lab: Twitch and YouTube on the TV</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0 auto; max-width: 900px; padding: 24px 16px; background: #08080c; color: #e8e8f0; font: 16px/1.5 system-ui, sans-serif; }
+  h1 { color: #39ff14; margin: 0 0 8px; font-size: 1.5rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  label { display: flex; flex-direction: column; gap: 2px; font-size: .85rem; color: #9aa0b5; }
+  input { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid #444; background: #15151c; color: #e8e8f0; min-width: 12ch; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #444; background: #15151c; color: inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.tw { border-color: #9146ff; } button.yt { border-color: #ff0000; }
+  google-cast-launcher { width: 40px; height: 40px; cursor: pointer; --connected-color: #39ff14; --disconnected-color: #e8e8f0; }
+  pre { background: #101018; border: 1px solid #2a2a36; border-radius: 8px; padding: 12px; min-height: 240px; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+  #warn { color: #ffb020; }
+</style>
+</head>
+<body>
+<h1>PRISM lab: Twitch and YouTube on the TV</h1>
+<p id="warn" hidden></p>
+<ol>
+  <li>Type a Twitch channel that is <b>live now</b>. The YouTube ones are filled in (a 24/7 live stream and Big Buck Bunny).</li>
+  <li>Tap the Cast icon and pick the TV.</li>
+  <li>Run each test (here, or ◀ ▶ on the remote). Give each one about 30 seconds, and note: picture? sound? smooth?</li>
+  <li>While one plays, press ◀ ▶ ▲ ▼ OK on the remote, and Back <b>once</b>. The log shows whether the keys still reach PRISM.</li>
+  <li>Tap <b>Copy log</b> and paste it into the chat, with what you saw and heard for each test.</li>
+</ol>
+<div class="row">
+  <label>Twitch channel <input id="channel" placeholder="live channel" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>YouTube live id <input id="live" value="jfKfPfyJRdk" autocomplete="off" spellcheck="false"></label>
+  <label>YouTube video id <input id="video" value="aqz-KE-bpKQ" autocomplete="off" spellcheck="false"></label>
+</div>
+<div class="row">
+  <google-cast-launcher id="launcher"></google-cast-launcher>
+  <button class="tw" data-arm="twitch-sdk" disabled>1 Twitch SDK</button>
+  <button class="tw" data-arm="twitch-iframe" disabled>2 Twitch iframe</button>
+  <button class="yt" data-arm="youtube-live" disabled>3 YouTube live</button>
+  <button class="yt" data-arm="youtube-video" disabled>4 YouTube video</button>
+  <button id="report" disabled>Report</button>
+  <button id="clear" disabled>Clear</button>
+  <button id="copy">Copy log</button>
+</div>
+<p id="status" role="status">Loading the Cast SDK…</p>
+<pre id="log"></pre>
+<script>
+(function () {
+  var APP = new URLSearchParams(location.search).get('app') || ''
+  var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
+  var $ = function (id) { return document.getElementById(id) }
+  var lines = []
+  var session = null
+  function add(text) { lines.push(text); $('log').textContent = lines.join('\n'); $('log').scrollTop = 1e9 }
+  function status(text) { $('status').textContent = text }
+  function send(data) { if (session) session.sendMessage(NS, data).catch(function (e) { add('send failed: ' + e) }) }
+  function settings() { send({ type: 'settings', channel: $('channel').value.trim(), live: $('live').value.trim(), video: $('video').value.trim() }) }
+  function enable() { document.querySelectorAll('button[data-arm], #report, #clear').forEach(function (b) { b.disabled = !session }) }
+
+  if (!/^[0-9A-F]{8}$/i.test(APP)) {
+    $('warn').hidden = false
+    $('warn').textContent = 'No lab app id: open this page as sender.html?app=XXXXXXXX (the app whose receiver address is this folder).'
+  }
+
+  window.__onGCastApiAvailable = function (ok, reason) {
+    if (!ok) { status('Casting is not available in this browser' + (reason ? ' (' + reason + ')' : '') + '. Use Chrome on Android or a computer.'); return }
+    if (!APP) { status('Add ?app= to the address first.'); return }
+    var tries = 0
+    ;(function init() {
+      if (!window.cast || !cast.framework) { if (tries++ < 50) return setTimeout(init, 100); status('The Cast framework did not load.'); return }
+      var ctx = cast.framework.CastContext.getInstance()
+      ctx.setOptions({ receiverApplicationId: APP, autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED })
+      var showState = function () {
+        status(ctx.getCastState() === 'NO_DEVICES_AVAILABLE' ? 'No device can run this app yet. A new app can take about 15 minutes to reach the TV; restarting the TV helps.' : 'Cast state: ' + ctx.getCastState())
+      }
+      ctx.addEventListener(cast.framework.CastContextEventType.CAST_STATE_CHANGED, showState)
+      ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, function (e) {
+        var S = cast.framework.SessionState
+        if (e.sessionState === S.SESSION_STARTED || e.sessionState === S.SESSION_RESUMED) {
+          session = ctx.getCurrentSession()
+          add('== ' + session.getCastDevice().friendlyName + ' ==')
+          session.addMessageListener(NS, function (ns, text) {
+            try { var m = JSON.parse(text); add(m.t + '  [' + m.kind + '] ' + m.text) } catch (err) { add(text) }
+          })
+          if (e.sessionState === S.SESSION_RESUMED) send({ type: 'history' })
+          settings()
+        } else if (e.sessionState === S.SESSION_ENDED) { add('-- session ended'); session = null }
+        else if (e.sessionState === S.SESSION_START_FAILED) add('-- session failed to start: ' + e.errorCode)
+        enable()
+      })
+      showState()
+    })()
+  }
+  document.querySelectorAll('button[data-arm]').forEach(function (b) {
+    b.onclick = function () { settings(); send({ type: 'arm', arm: b.getAttribute('data-arm') }) }
+  })
+  ;['channel', 'live', 'video'].forEach(function (id) { $(id).onchange = settings })
+  $('report').onclick = function () { send({ type: 'report' }) }
+  $('clear').onclick = function () { send({ type: 'clear' }) }
+  $('copy').onclick = function () { navigator.clipboard.writeText(lines.join('\n')).then(function () { status('Log copied.') }, function () { status('Could not copy: select the text and copy it.') }) }
+})()
+</script>
+<script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
+</body>
+</html>

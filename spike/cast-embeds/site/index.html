@@ -1,0 +1,312 @@
+<!doctype html>
+<!-- THROWAWAY SPIKE: can a PRISM Cast receiver play the Twitch embed and the YouTube IFrame player, and do the remote's
+     keys still reach the page while one plays? Not product code. On a Cast device (CrKey) it runs as a receiver; in any
+     other browser (the TV's own, a computer) it runs the same tests without Cast, as a control. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRISM lab: Twitch and YouTube on the TV</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #08080c; color: #e8e8f0; font-family: monospace; overflow: hidden; }
+  /* Keys are only delivered on a device when this element exists. Kept behind everything and invisible. */
+  cast-media-player { position: fixed; inset: 0; z-index: 0; opacity: 0; pointer-events: none; }
+  /* Nothing may be drawn over the Twitch embed (its visibility check turns autoplay off), so the panel sits beside it. */
+  #stage { position: fixed; left: 2vw; top: 4vh; width: 64vw; height: 36vw; z-index: 1; background: #000; outline: 2px solid #222; }
+  #stage > div, #stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #now { position: fixed; left: 2vw; top: calc(4vh + 36vw + 2vh); width: 64vw; z-index: 1; font-size: 2.6vh; }
+  #arm { font-size: 4.2vh; color: #39ff14; }
+  #help { color: #9aa0b5; margin-top: .6vh; }
+  #panel { position: fixed; left: 68vw; top: 4vh; bottom: 4vh; width: 30vw; z-index: 1; overflow: hidden; font-size: 1.9vh; }
+  h1 { margin: 0 0 1vh; font-size: 2.6vh; color: #39ff14; }
+  ol { margin: 0; padding: 0; list-style: none; }
+  li { padding: .15vh 0; overflow-wrap: anywhere; }
+  .key { color: #39ff14; } .event { color: #e8e8f0; } .arm { color: #3b82f6; } .info { color: #9aa0b5; }
+  .warn { color: #ffb020; } .error { color: #ff5577; } .report { color: #c9a0ff; }
+</style>
+</head>
+<body>
+<cast-media-player></cast-media-player>
+<div id="stage"></div>
+<div id="now">
+  <div id="arm">Starting…</div>
+  <div id="help">◀ ▶ next test · OK sound + play · ▲ take the keys back · ▼ report now · Back twice to leave</div>
+</div>
+<div id="panel"><h1>PRISM lab</h1><ol id="log"></ol></div>
+<script>
+(function () {
+  var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
+  var HOST = location.hostname
+  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video']
+  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
+  var YT_STATE = { '-1': 'unstarted', 0: 'ended', 1: 'PLAYING', 2: 'paused', 3: 'buffering', 5: 'cued' }
+  var YT_ERR = { 2: 'bad id', 5: 'HTML5 player error', 100: 'not found or private', 101: 'embedding not allowed', 150: 'embedding not allowed', 153: 'no referrer / player config' }
+  var query = new URLSearchParams(location.search)
+  var settings = { channel: query.get('channel') || '', live: query.get('live') || 'jfKfPfyJRdk', video: query.get('video') || 'aqz-KE-bpKQ' }
+  var device = /CrKey/.test(navigator.userAgent) || query.has('tv')
+  var context = null
+  var started = !device
+  var history = []
+  var current = null
+  var armIndex = -1
+  var stage = document.getElementById('stage')
+
+  function now() { return Math.round(performance.now()) }
+  function log(kind, text) {
+    var entry = { t: new Date().toISOString().slice(11, 23), kind: kind, text: text }
+    history.push(entry)
+    if (history.length > 500) history.shift()
+    var li = document.createElement('li')
+    li.className = kind
+    li.textContent = entry.t + ' ' + text
+    var ol = document.getElementById('log')
+    ol.insertBefore(li, ol.firstChild)
+    while (ol.children.length > 40) ol.removeChild(ol.lastChild)
+    if (started && context) { try { context.sendCustomMessage(NS, undefined, entry) } catch (e) { /* no sender connected */ } }
+  }
+  function focusName() {
+    var a = document.activeElement
+    return a ? a.tagName.toLowerCase() + (a.id ? '#' + a.id : '') : 'none'
+  }
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script')
+      s.src = src
+      s.onload = function () { resolve() }
+      s.onerror = function () { reject(new Error('could not load ' + src)) }
+      document.head.appendChild(s)
+    })
+  }
+  var twitchSdk = null
+  var youtubeApi = null
+  function twitchReady() { return twitchSdk || (twitchSdk = loadScript('https://embed.twitch.tv/embed/v1.js')) }
+  function youtubeReady() {
+    if (youtubeApi) return youtubeApi
+    youtubeApi = new Promise(function (resolve, reject) {
+      window.onYouTubeIframeAPIReady = function () { resolve() }
+      loadScript('https://www.youtube.com/iframe_api').catch(reject)
+    })
+    return youtubeApi
+  }
+
+  function clear() {
+    if (current && current.cleanup) { try { current.cleanup() } catch (e) { /* already gone */ } }
+    if (current) current.timers.forEach(clearTimeout)
+    current = null
+    stage.innerHTML = ''
+  }
+
+  function run(arm) {
+    clear()
+    armIndex = ARMS.indexOf(arm)
+    var box = document.createElement('div')
+    stage.appendChild(box)
+    var me = { arm: arm, t0: now(), seen: {}, timers: [], api: {} }
+    current = me
+    document.getElementById('arm').textContent = (armIndex + 1) + '/4  ' + LABEL[arm]
+    var at = function () { return (now() - me.t0) + ' ms' }
+    var once = function (name, extra) {
+      if (me !== current || me.seen[name]) return
+      me.seen[name] = true
+      log('event', name + ' at ' + at() + (extra ? ' ' + extra : ''))
+    }
+    var every = function (name) { if (me === current) log('event', name + ' at ' + at()) }
+
+    if (arm.indexOf('twitch') === 0 && !settings.channel) {
+      log('warn', 'No Twitch channel set: type a live one on the sender page (or ?channel= in a browser)')
+      return
+    }
+    log('arm', '▶ ' + LABEL[arm] + (arm.indexOf('twitch') === 0 ? ' · ' + settings.channel : ' · ' + (arm === 'youtube-live' ? settings.live : settings.video)))
+
+    if (arm === 'twitch-sdk') {
+      twitchReady().then(function () {
+        if (me !== current) return
+        once('SDK loaded')
+        var embed = new Twitch.Embed(box, { channel: settings.channel, parent: [HOST], layout: 'video', autoplay: true, muted: false, width: '100%', height: '100%' })
+        me.api.embed = embed
+        me.cleanup = function () { if (embed.destroy) embed.destroy() }
+        embed.addEventListener(Twitch.Embed.VIDEO_READY, function () {
+          once('VIDEO_READY')
+          var p = embed.getPlayer()
+          me.api.player = p
+          if (p && typeof p.addEventListener === 'function') {
+            ['playing', 'pause', 'playbackBlocked', 'offline', 'online', 'ended'].forEach(function (e) { p.addEventListener(e, function () { every('player ' + e) }) })
+          } else {
+            log('info', 'player has no addEventListener (as on the site)')
+          }
+        })
+        embed.addEventListener(Twitch.Embed.VIDEO_PLAY, function () { once('VIDEO_PLAY') })
+        // Some SDK versions pass player events through the embed as well.
+        ;['playing', 'playbackBlocked', 'offline', 'online'].forEach(function (e) {
+          try { embed.addEventListener(e, function () { every('embed ' + e) }) } catch (x) { /* not supported */ }
+        })
+      }, function (e) { log('error', e.message) })
+    }
+
+    if (arm === 'twitch-iframe') {
+      var f = document.createElement('iframe')
+      f.src = 'https://player.twitch.tv/?channel=' + encodeURIComponent(settings.channel) + '&parent=' + HOST + '&autoplay=true&muted=false'
+      f.allow = 'autoplay; fullscreen; encrypted-media'
+      f.onload = function () { once('iframe load') }
+      box.appendChild(f)
+    }
+
+    if (arm === 'youtube-live' || arm === 'youtube-video') {
+      var id = arm === 'youtube-live' ? settings.live : settings.video
+      youtubeReady().then(function () {
+        if (me !== current) return
+        once('API loaded')
+        var holder = document.createElement('div')
+        box.appendChild(holder)
+        var p = new YT.Player(holder, {
+          width: '100%', height: '100%', videoId: id,
+          playerVars: { autoplay: 1, controls: 0, playsinline: 1, rel: 0, origin: location.origin },
+          events: {
+            onReady: function () { once('onReady'); try { p.unMute(); p.playVideo() } catch (e) { log('error', 'unMute/play: ' + e.message) } },
+            onStateChange: function (e) { every('state ' + (YT_STATE[e.data] || e.data)); if (e.data === 1) once('first PLAYING') },
+            onError: function (e) { every('ERROR ' + e.data + ' (' + (YT_ERR[e.data] || 'unknown') + ')') },
+            onAutoplayBlocked: function () { every('onAutoplayBlocked') }
+          }
+        })
+        me.api.yt = p
+        me.cleanup = function () { p.destroy() }
+      }, function (e) { log('error', e.message) })
+    }
+
+    me.timers.push(setTimeout(function () { if (me === current) report('10 s') }, 10000))
+    me.timers.push(setTimeout(function () { if (me === current) report('30 s') }, 30000))
+  }
+
+  function safe(fn) { try { var v = fn(); return v === undefined ? '-' : v } catch (e) { return 'n/a' } }
+  function report(when) {
+    if (!current) return
+    var a = current.api
+    var parts = ['focus ' + focusName(), 'doc focus ' + document.hasFocus()]
+    if (a.yt) {
+      var y = a.yt
+      parts.push('state ' + safe(function () { return YT_STATE[y.getPlayerState()] }), 'muted ' + safe(function () { return y.isMuted() }),
+        'volume ' + safe(function () { return y.getVolume() }), 'quality ' + safe(function () { return y.getPlaybackQuality() }),
+        'levels ' + safe(function () { return y.getAvailableQualityLevels().join(',') }), 'loaded ' + safe(function () { return Math.round(y.getVideoLoadedFraction() * 100) + '%' }),
+        't ' + safe(function () { return Math.round(y.getCurrentTime()) + ' s' }))
+    }
+    if (a.player) {
+      var p = a.player
+      parts.push('muted ' + safe(function () { return p.getMuted() }), 'volume ' + safe(function () { return p.getVolume() }),
+        'quality ' + safe(function () { return p.getQuality() }), 'paused ' + safe(function () { return p.isPaused() }),
+        'stats ' + safe(function () { return JSON.stringify(p.getPlaybackStats()) }))
+    }
+    if (performance.memory) parts.push('heap ' + Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB')
+    log('report', '[' + when + '] ' + parts.join(' · '))
+  }
+
+  function soundAndPlay() {
+    if (!current) return
+    var a = current.api
+    try {
+      if (a.yt) { a.yt.unMute(); a.yt.setVolume(100); a.yt.playVideo(); log('info', 'OK: YouTube unMute + play sent') }
+      else if (a.player) { a.player.setMuted(false); a.player.play(); log('info', 'OK: Twitch setMuted(false) + play sent') }
+      else log('info', 'OK: nothing to control (the plain iframe has no API)')
+    } catch (e) { log('error', 'OK failed: ' + e.message) }
+  }
+  function takeKeysBack() {
+    var before = focusName()
+    if (document.activeElement && document.activeElement.tagName === 'IFRAME') document.activeElement.blur()
+    window.focus()
+    document.body.tabIndex = -1
+    document.body.focus()
+    log('info', 'Up: focus ' + before + ' -> ' + focusName() + ', doc focus ' + document.hasFocus())
+  }
+
+  // Keys. Logged with where the focus is, because an embed that takes the focus would swallow them.
+  var lastBack = -1e9
+  var passBack = false
+  var seen = typeof WeakSet === 'function' ? new WeakSet() : { has: function () { return false }, add: function () {} }
+  function onKey(where) {
+    return function (e) {
+      if (seen.has(e)) return
+      seen.add(e)
+      var isBack = e.key === 'BrowserBack' || e.key === 'Escape' || e.key === 'Backspace' || e.key === 'GoBack'
+      // As in the key test: a claimed Back is claimed on its keyup too, or the device may still act on it.
+      if (e.type !== 'keydown') { if (isBack && !passBack) { e.preventDefault(); e.stopPropagation() } return }
+      log('key', 'key="' + e.key + '" keyCode=' + e.keyCode + ' via ' + where + ', focus ' + focusName())
+      if (isBack) {
+        passBack = e.timeStamp - lastBack < 3000
+        lastBack = e.timeStamp
+        log('info', passBack ? 'Back let through' : 'Back claimed (press again within 3 s to leave)')
+        if (!passBack) { e.preventDefault(); e.stopPropagation() }
+        return
+      }
+      var handled = true
+      if (e.key === 'ArrowRight') run(ARMS[(armIndex + 1) % ARMS.length])
+      else if (e.key === 'ArrowLeft') run(ARMS[(armIndex + ARMS.length - 1) % ARMS.length])
+      else if (e.key === 'Enter') soundAndPlay()
+      else if (e.key === 'ArrowUp') takeKeysBack()
+      else if (e.key === 'ArrowDown') report('asked')
+      else handled = false
+      if (handled) { e.preventDefault(); e.stopPropagation() }
+    }
+  }
+  function listen(target, where) {
+    target.addEventListener('keydown', onKey(where), true)
+    target.addEventListener('keyup', onKey(where), true)
+  }
+  listen(window, 'window')
+  var layers = []
+  setInterval(function () {
+    var c = document.querySelector('touch-controls')
+    var layer = c && c.shadowRoot && c.shadowRoot.querySelector('.touch-layer')
+    if (layer && layers.indexOf(layer) === -1) { layers.push(layer); listen(layer, 'touch-layer'); log('info', 'found a touch layer') }
+  }, 1000)
+  // The page losing the focus to a frame shows up as a window blur.
+  window.addEventListener('blur', function () { setTimeout(function () { log('warn', 'window blur: focus is now ' + focusName()) }, 0) })
+  window.addEventListener('focus', function () { log('info', 'window focus') })
+  var lastFocus = focusName()
+  setInterval(function () { var f = focusName(); if (f !== lastFocus) { log('info', 'focus ' + lastFocus + ' -> ' + f); lastFocus = f } }, 500)
+
+  function handle(d) {
+    if (!d || typeof d !== 'object') return
+    if (d.type === 'settings') {
+      ;['channel', 'live', 'video'].forEach(function (k) { if (typeof d[k] === 'string' && d[k]) settings[k] = d[k].trim() })
+      log('info', 'settings: twitch ' + (settings.channel || '(none)') + ', live ' + settings.live + ', video ' + settings.video)
+    }
+    if (d.type === 'arm' && ARMS.indexOf(d.arm) !== -1) run(d.arm)
+    if (d.type === 'clear') { clear(); document.getElementById('arm').textContent = 'Cleared'; log('arm', '■ cleared') }
+    if (d.type === 'report') report('asked')
+  }
+
+  function startInfo(mode) {
+    log('info', mode + ' · UA ' + navigator.userAgent)
+    log('info', 'screen ' + window.innerWidth + 'x' + window.innerHeight + ' · dpr ' + window.devicePixelRatio + ' · host ' + HOST)
+    document.getElementById('arm').textContent = 'Ready: press ▶ or pick a test on the sender'
+  }
+
+  if (!device) {
+    startInfo('browser mode (no Cast)')
+    if (query.get('arm')) run(query.get('arm'))
+    return
+  }
+  loadScript('https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js').then(function () {
+    context = cast.framework.CastReceiverContext.getInstance()
+    context.addCustomMessageListener(NS, function (event) {
+      var d = event.data || {}
+      if (d.type === 'history') { history.forEach(function (h) { context.sendCustomMessage(NS, event.senderId, h) }); return }
+      handle(d)
+    })
+    context.addEventListener(cast.framework.system.EventType.READY, function () {
+      started = true
+      startInfo('Cast receiver')
+      log('info', 'capabilities ' + JSON.stringify(context.getDeviceCapabilities()))
+    })
+    context.addEventListener(cast.framework.system.EventType.VISIBILITY_CHANGED, function (e) { log('info', 'visible: ' + e.isVisible) })
+    var options = new cast.framework.CastReceiverOptions()
+    options.customNamespaces = {}
+    options.customNamespaces[NS] = cast.framework.system.MessageType.JSON
+    options.disableIdleTimeout = true
+    context.start(options)
+  }, function (e) { log('error', e.message) })
+})()
+</script>
+</body>
+</html>
