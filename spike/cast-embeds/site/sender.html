@@ -26,7 +26,7 @@
 <h1>PRISM lab: Twitch and YouTube on the TV</h1>
 <p id="warn" hidden></p>
 <ol>
-  <li>Type a Twitch channel that is <b>live now</b>. The YouTube ones are filled in (a 24/7 live stream and Big Buck Bunny).</li>
+  <li>Type a Twitch channel that is <b>live now</b>, and paste the id of a YouTube video that is <b>live now</b> (the part after <code>v=</code>; some channels refuse embedding, Lofi Girl does). The ordinary video is filled in (Big Buck Bunny).</li>
   <li>Tap the Cast icon and pick the TV.</li>
   <li>Run each test (here, or ◀ ▶ on the remote). Give each one about 30 seconds, and note: picture? sound? smooth?</li>
   <li>While one plays, press ◀ ▶ ▲ ▼ OK on the remote, and Back <b>once</b>. The log shows whether the keys still reach PRISM.</li>
@@ -34,7 +34,7 @@
 </ol>
 <div class="row">
   <label>Twitch channel <input id="channel" placeholder="live channel" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <label>YouTube live id <input id="live" value="jfKfPfyJRdk" autocomplete="off" spellcheck="false"></label>
+  <label>YouTube live id <input id="live" placeholder="live video id" autocomplete="off" spellcheck="false"></label>
   <label>YouTube video id <input id="video" value="aqz-KE-bpKQ" autocomplete="off" spellcheck="false"></label>
 </div>
 <div class="row">
@@ -44,6 +44,7 @@
   <button class="yt" data-arm="youtube-live" disabled>3 YouTube live</button>
   <button class="yt" data-arm="youtube-video" disabled>4 YouTube video</button>
   <button id="report" disabled>Report</button>
+  <button id="focus" disabled>Take keys back</button>
   <button id="clear" disabled>Clear</button>
   <button id="copy">Copy log</button>
 </div>
@@ -60,7 +61,7 @@
   function status(text) { $('status').textContent = text }
   function send(data) { if (session) session.sendMessage(NS, data).catch(function (e) { add('send failed: ' + e) }) }
   function settings() { send({ type: 'settings', channel: $('channel').value.trim(), live: $('live').value.trim(), video: $('video').value.trim() }) }
-  function enable() { document.querySelectorAll('button[data-arm], #report, #clear').forEach(function (b) { b.disabled = !session }) }
+  function enable() { document.querySelectorAll('button[data-arm], #report, #focus, #clear').forEach(function (b) { b.disabled = !session }) }
 
   if (!/^[0-9A-F]{8}$/i.test(APP)) {
     $('warn').hidden = false
@@ -101,6 +102,7 @@
   })
   ;['channel', 'live', 'video'].forEach(function (id) { $(id).onchange = settings })
   $('report').onclick = function () { send({ type: 'report' }) }
+  $('focus').onclick = function () { send({ type: 'focus' }) }
   $('clear').onclick = function () { send({ type: 'clear' }) }
   $('copy').onclick = function () { navigator.clipboard.writeText(lines.join('\n')).then(function () { status('Log copied.') }, function () { status('Could not copy: select the text and copy it.') }) }
 })()

@@ -43,7 +43,7 @@
   var YT_STATE = { '-1': 'unstarted', 0: 'ended', 1: 'PLAYING', 2: 'paused', 3: 'buffering', 5: 'cued' }
   var YT_ERR = { 2: 'bad id', 5: 'HTML5 player error', 100: 'not found or private', 101: 'embedding not allowed', 150: 'embedding not allowed', 153: 'no referrer / player config' }
   var query = new URLSearchParams(location.search)
-  var settings = { channel: query.get('channel') || '', live: query.get('live') || 'jfKfPfyJRdk', video: query.get('video') || 'aqz-KE-bpKQ' }
+  var settings = { channel: query.get('channel') || '', live: query.get('live') || '', video: query.get('video') || 'aqz-KE-bpKQ' }
   var device = /CrKey/.test(navigator.userAgent) || query.has('tv')
   var context = null
   var started = !device
@@ -116,6 +116,10 @@
 
     if (arm.indexOf('twitch') === 0 && !settings.channel) {
       log('warn', 'No Twitch channel set: type a live one on the sender page (or ?channel= in a browser)')
+      return
+    }
+    if (arm === 'youtube-live' && !settings.live) {
+      log('warn', 'No YouTube live id set: paste one on the sender page (or ?live= in a browser). Lofi Girl refuses embedding (error 150).')
       return
     }
     log('arm', '▶ ' + LABEL[arm] + (arm.indexOf('twitch') === 0 ? ' · ' + settings.channel : ' · ' + (arm === 'youtube-live' ? settings.live : settings.video)))
@@ -274,6 +278,8 @@
     if (d.type === 'arm' && ARMS.indexOf(d.arm) !== -1) run(d.arm)
     if (d.type === 'clear') { clear(); document.getElementById('arm').textContent = 'Cleared'; log('arm', '■ cleared') }
     if (d.type === 'report') report('asked')
+    // From the sender, because once a frame holds the focus the remote's Up never reaches this page.
+    if (d.type === 'focus') takeKeysBack()
   }
 
   function startInfo(mode) {
