@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- THROWAWAY SPIKE: starts the Twitch / YouTube embed test on a Chromecast and collects its log. Not product code.
-     The receiver app comes from ?app=<id> (a lab app whose receiver address is this folder's index.html). -->
+     The receiver app is PRISM-Lab (01B82321, receiver address = this folder), or ?app=<id>. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -52,7 +52,8 @@
 <pre id="log"></pre>
 <script>
 (function () {
-  var APP = new URLSearchParams(location.search).get('app') || ''
+  // PRISM-Lab (registered 2026-11-28, receiver = this folder); ?app= overrides it.
+  var APP = new URLSearchParams(location.search).get('app') || '01B82321'
   var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
   var $ = function (id) { return document.getElementById(id) }
   var lines = []
