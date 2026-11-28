@@ -38,8 +38,8 @@
 (function () {
   var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
   var HOST = location.hostname
-  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video']
-  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
+  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear']
+  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
   var YT_STATE = { '-1': 'unstarted', 0: 'ended', 1: 'PLAYING', 2: 'paused', 3: 'buffering', 5: 'cued' }
   var YT_ERR = { 2: 'bad id', 5: 'HTML5 player error', 100: 'not found or private', 101: 'embedding not allowed', 150: 'embedding not allowed', 153: 'no referrer / player config' }
   var query = new URLSearchParams(location.search)
@@ -96,6 +96,59 @@
     if (current) current.timers.forEach(clearTimeout)
     current = null
     stage.innerHTML = ''
+    touchLayer(false)
+  }
+
+  // Twitch will not start a player it thinks is covered, and the Gen 5 log shows Cast's own touch layer (an element
+  // CAF adds even on a TV with no touch) holding the focus. These say what sits on top of the player, and test 5
+  // hides that layer to see whether Twitch then plays.
+  function describe(el) {
+    if (!el) return 'nothing'
+    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className ? '.' + el.className.split(' ')[0] : '')
+  }
+  function topAt() {
+    var r = stage.getBoundingClientRect()
+    return describe(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+  }
+  function touchInfo() {
+    var c = document.querySelector('touch-controls')
+    if (!c) return 'none'
+    var cs = getComputedStyle(c)
+    var r = c.getBoundingClientRect()
+    var layer = c.shadowRoot && c.shadowRoot.querySelector('.touch-layer')
+    var lr = layer && layer.getBoundingClientRect()
+    return cs.display + ' ' + cs.position + ' z ' + cs.zIndex + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) +
+      (lr ? ', layer ' + Math.round(lr.width) + 'x' + Math.round(lr.height) + ' z ' + getComputedStyle(layer).zIndex : '')
+  }
+  var touchHidden = false
+  function touchLayer(hide) {
+    var c = document.querySelector('touch-controls')
+    if (!c || hide === touchHidden) return
+    if (hide) c.style.setProperty('display', 'none', 'important')
+    else c.style.removeProperty('display')
+    touchHidden = hide
+    log('info', 'touch layer ' + (hide ? 'hidden' : 'back') + ' · now on top of the player: ' + topAt())
+  }
+  // What Twitch itself asks: is the frame visible, uncovered and unfaded? (IntersectionObserver v2)
+  function watchFrame(me, box) {
+    var tries = 0
+    ;(function find() {
+      if (me !== current) return
+      var f = box.querySelector('iframe')
+      if (!f) { if (tries++ < 50) me.timers.push(setTimeout(find, 100)); return }
+      log('info', 'player frame found · on top of it: ' + topAt() + ' · touch layer: ' + touchInfo())
+      if (typeof IntersectionObserver !== 'function') return
+      try {
+        var io = new IntersectionObserver(function (entries) {
+          var e = entries[entries.length - 1]
+          var v = 'isVisible' in e ? String(e.isVisible) : 'unknown (no v2)'
+          if (me === current && v !== me.visible) { me.visible = v; log('event', 'frame uncovered (IO v2): ' + v + ' at ' + (now() - me.t0) + ' ms') }
+        }, { trackVisibility: true, delay: 100 })
+        io.observe(f)
+        var prev = me.cleanup
+        me.cleanup = function () { io.disconnect(); if (prev) prev() }
+      } catch (e) { log('warn', 'IO v2 not available: ' + e.message) }
+    })()
   }
 
   function run(arm) {
@@ -105,7 +158,7 @@
     stage.appendChild(box)
     var me = { arm: arm, t0: now(), seen: {}, timers: [], api: {} }
     current = me
-    document.getElementById('arm').textContent = (armIndex + 1) + '/4  ' + LABEL[arm]
+    document.getElementById('arm').textContent = (armIndex + 1) + '/' + ARMS.length + '  ' + LABEL[arm]
     var at = function () { return (now() - me.t0) + ' ms' }
     var once = function (name, extra) {
       if (me !== current || me.seen[name]) return
@@ -124,13 +177,15 @@
     }
     log('arm', '▶ ' + LABEL[arm] + (arm.indexOf('twitch') === 0 ? ' · ' + settings.channel : ' · ' + (arm === 'youtube-live' ? settings.live : settings.video)))
 
-    if (arm === 'twitch-sdk') {
+    if (arm === 'twitch-sdk' || arm === 'twitch-clear') {
+      if (arm === 'twitch-clear') touchLayer(true)
       twitchReady().then(function () {
         if (me !== current) return
         once('SDK loaded')
         var embed = new Twitch.Embed(box, { channel: settings.channel, parent: [HOST], layout: 'video', autoplay: true, muted: false, width: '100%', height: '100%' })
         me.api.embed = embed
         me.cleanup = function () { if (embed.destroy) embed.destroy() }
+        watchFrame(me, box)
         embed.addEventListener(Twitch.Embed.VIDEO_READY, function () {
           once('VIDEO_READY')
           var p = embed.getPlayer()
@@ -155,6 +210,7 @@
       f.allow = 'autoplay; fullscreen; encrypted-media'
       f.onload = function () { once('iframe load') }
       box.appendChild(f)
+      watchFrame(me, box)
     }
 
     if (arm === 'youtube-live' || arm === 'youtube-video') {
@@ -187,7 +243,9 @@
   function report(when) {
     if (!current) return
     var a = current.api
-    var parts = ['focus ' + focusName(), 'doc focus ' + document.hasFocus()]
+    var parts = ['focus ' + focusName(), 'doc focus ' + document.hasFocus(), 'page ' + document.visibilityState, 'on top ' + topAt(),
+      'touch layer ' + touchInfo() + (touchHidden ? ' (hidden)' : '')]
+    if (current.visible !== undefined) parts.push('frame uncovered ' + current.visible)
     if (a.yt) {
       var y = a.yt
       parts.push('state ' + safe(function () { return YT_STATE[y.getPlayerState()] }), 'muted ' + safe(function () { return y.isMuted() }),
