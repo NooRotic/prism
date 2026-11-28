@@ -26,8 +26,8 @@
 <h1>PRISM lab: Twitch and YouTube on the TV</h1>
 <p id="warn" hidden></p>
 <ol>
-  <li>Type a Twitch channel that is <b>live now</b>, and paste the id of a YouTube video that is <b>live now</b> (the part after <code>v=</code>; some channels refuse embedding, Lofi Girl does). The ordinary video is filled in (Big Buck Bunny).</li>
-  <li>Tap the Cast icon and pick the TV.</li>
+  <li>Type a Twitch channel that is <b>live now</b>, and paste the link (or id) of a YouTube video that is <b>live now</b>: a channel name will not do, but <code>youtube.com/@name/live</code> opens its live video, and that page's address works. Some channels refuse embedding (Lofi Girl does). The ordinary video is filled in (Big Buck Bunny).</li>
+  <li>Tap the Cast icon and pick the TV. The icon only shows once a device on this Wi-Fi can run the lab app.</li>
   <li>Run each test (here, or ◀ ▶ on the remote). Give each one about 30 seconds, and note: picture? sound? smooth?</li>
   <li>While one plays, press ◀ ▶ ▲ ▼ OK on the remote, and Back <b>once</b>. The log shows whether the keys still reach PRISM.</li>
   <li>Tap <b>Copy log</b> and paste it into the chat, with what you saw and heard for each test.</li>
@@ -61,7 +61,25 @@
   function add(text) { lines.push(text); $('log').textContent = lines.join('\n'); $('log').scrollTop = 1e9 }
   function status(text) { $('status').textContent = text }
   function send(data) { if (session) session.sendMessage(NS, data).catch(function (e) { add('send failed: ' + e) }) }
-  function settings() { send({ type: 'settings', channel: $('channel').value.trim(), live: $('live').value.trim(), video: $('video').value.trim() }) }
+  // A pasted link works too: watch?v=, youtu.be/, /live/, /shorts/, /embed/ for YouTube, twitch.tv/<name> for Twitch.
+  function videoId(text) {
+    var t = (text || '').trim()
+    var m = t.match(/(?:[?&]v=|youtu\.be\/|\/live\/|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/)
+    return m ? m[1] : t
+  }
+  function channelName(text) { return (text || '').trim().replace(/^.*twitch\.tv\//i, '').split(/[/?#]/)[0] }
+  function check() {
+    var bad = ['live', 'video'].filter(function (id) { var v = videoId($(id).value); return v && !/^[A-Za-z0-9_-]{11}$/.test(v) })
+    if (bad.length) {
+      $('warn').hidden = false
+      $('warn').textContent = 'The YouTube ' + bad.join(' and ') + ' field needs a video id (11 characters) or a video link, not a channel name. For a channel that is live, open youtube.com/@name/live and paste that page’s address.'
+    } else if (/^[0-9A-F]{8}$/i.test(APP)) { $('warn').hidden = true }
+    return !bad.length
+  }
+  function settings() {
+    check()
+    send({ type: 'settings', channel: channelName($('channel').value), live: videoId($('live').value), video: videoId($('video').value) })
+  }
   function enable() { document.querySelectorAll('button[data-arm], #report, #focus, #clear').forEach(function (b) { b.disabled = !session }) }
 
   if (!/^[0-9A-F]{8}$/i.test(APP)) {
@@ -101,7 +119,8 @@
   document.querySelectorAll('button[data-arm]').forEach(function (b) {
     b.onclick = function () { settings(); send({ type: 'arm', arm: b.getAttribute('data-arm') }) }
   })
-  ;['channel', 'live', 'video'].forEach(function (id) { $(id).onchange = settings })
+  ;['channel', 'live', 'video'].forEach(function (id) { $(id).onchange = settings; $(id).oninput = check })
+  check()
   $('report').onclick = function () { send({ type: 'report' }) }
   $('focus').onclick = function () { send({ type: 'focus' }) }
   $('clear').onclick = function () { send({ type: 'clear' }) }
