@@ -31,12 +31,14 @@
   <li>Run each test (here, or ◀ ▶ on the remote). Give each one about 30 seconds, and note: picture? sound? smooth?</li>
   <li>While one plays, press ◀ ▶ ▲ ▼ OK on the remote, and Back <b>once</b>. The log shows whether the keys still reach PRISM.</li>
   <li>Test 7 fills the screen with one Twitch player. Type <b>two or three live channels</b>, separated by commas; ▲ ▼ on the remote change channel on that player, and OK covers the bottom of the picture with a banner for 5 seconds. The TV shows only the picture: the log is here.</li>
+  <li>Test 8 puts the player inside a page built like PRISM's TV page and changes its size by itself every 10 seconds (about 80 seconds in all), then tries the VOD. Before it: put a <b>mature</b> channel as one of the Twitch channels if you know one, and paste a VOD id (or a <code>twitch.tv/videos/…</code> link). During it: press the remote's <b>play / pause</b> once, and ▲ once to a mature channel. Leave it running about 3 minutes so an ad can show up, and note whether the picture paused at any size.</li>
   <li>Tap <b>Copy log</b> and paste it into the chat, with what you saw and heard for each test.</li>
 </ol>
 <div class="row">
   <label>Twitch channels (test 7: two or three, commas) <input id="channel" value="audrareins, denims, vio" placeholder="live channel, another, a third" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <label>YouTube live id <input id="live" placeholder="live video id" autocomplete="off" spellcheck="false"></label>
   <label>YouTube video id <input id="video" value="aqz-KE-bpKQ" autocomplete="off" spellcheck="false"></label>
+  <label>Twitch VOD id (test 8) <input id="vod" placeholder="digits, e.g. 2231234567" autocomplete="off" spellcheck="false"></label>
 </div>
 <div class="row">
   <google-cast-launcher id="launcher"></google-cast-launcher>
@@ -47,6 +49,7 @@
   <button class="tw" data-arm="twitch-clear" disabled>5 Twitch, touch layer hidden</button>
   <button class="tw" data-arm="twitch-above" disabled>6 Twitch, player above touch layer</button>
   <button class="tw" data-arm="twitch-surf" disabled>7 Twitch surf, full screen</button>
+  <button class="tw" data-arm="twitch-prism" disabled>8 Twitch, PRISM-like page</button>
   <button id="report" disabled>Report</button>
   <button id="focus" disabled>Take keys back</button>
   <button id="clear" disabled>Clear</button>
@@ -84,7 +87,8 @@
   function settings() {
     check()
     var list = channelNames($('channel').value)
-    send({ type: 'settings', channel: list[0] || '', channels: list, live: videoId($('live').value), video: videoId($('video').value) })
+    var vod = ($('vod').value || '').trim().replace(/^.*\/videos\//, '').replace(/^v/, '').split(/[?#/]/)[0]
+    send({ type: 'settings', channel: list[0] || '', channels: list, live: videoId($('live').value), video: videoId($('video').value), vod: vod })
   }
   function enable() { document.querySelectorAll('button[data-arm], #report, #focus, #clear').forEach(function (b) { b.disabled = !session }) }
 
@@ -125,7 +129,7 @@
   document.querySelectorAll('button[data-arm]').forEach(function (b) {
     b.onclick = function () { settings(); send({ type: 'arm', arm: b.getAttribute('data-arm') }) }
   })
-  ;['channel', 'live', 'video'].forEach(function (id) { $(id).onchange = settings; $(id).oninput = check })
+  ;['channel', 'live', 'video', 'vod'].forEach(function (id) { $(id).onchange = settings; $(id).oninput = check })
   check()
   $('report').onclick = function () { send({ type: 'report' }) }
   $('focus').onclick = function () { send({ type: 'focus' }) }

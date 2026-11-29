@@ -46,8 +46,8 @@
 (function () {
   var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
   var HOST = location.hostname
-  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear', 'twitch-above', 'twitch-surf']
-  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-above': 'Twitch, Embed SDK, player above Cast touch layer', 'twitch-surf': 'Twitch, full screen, ▲ ▼ change channel on one player', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
+  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear', 'twitch-above', 'twitch-surf', 'twitch-prism']
+  var LABEL = { 'twitch-prism': 'Twitch inside a PRISM-like page', 'twitch-sdk': 'Twitch, Embed SDK','twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-above': 'Twitch, Embed SDK, player above Cast touch layer', 'twitch-surf': 'Twitch, full screen, ▲ ▼ change channel on one player', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
   var YT_STATE = { '-1': 'unstarted', 0: 'ended', 1: 'PLAYING', 2: 'paused', 3: 'buffering', 5: 'cued' }
   var YT_ERR = { 2: 'bad id', 5: 'HTML5 player error', 100: 'not found or private', 101: 'embedding not allowed', 150: 'embedding not allowed', 153: 'no referrer / player config' }
   var query = new URLSearchParams(location.search)
@@ -57,7 +57,7 @@
       .map(function (c) { return String(c).trim().replace(/^.*twitch\.tv\//i, '').split(/[/?#]/)[0] })
       .filter(function (c) { return /^[A-Za-z0-9_]{1,25}$/.test(c) }).slice(0, 6)
   }
-  var settings = { channels: channelList(query.get('channel')), live: query.get('live') || '', video: query.get('video') || 'aqz-KE-bpKQ' }
+  var settings = { channels: channelList(query.get('channel')), live: query.get('live') || '', video: query.get('video') || 'aqz-KE-bpKQ', vod: /^[0-9]{6,12}$/.test(query.get('vod') || '') ? query.get('vod') : '' }
   settings.channel = settings.channels[0] || ''
   var device = /CrKey/.test(navigator.userAgent) || query.has('tv')
   var context = null
@@ -115,7 +115,81 @@
     stage.classList.remove('full')
     var b = document.getElementById('banner')
     if (b) b.remove()
+    ;['prismtv', 'prismfade'].forEach(function (id) { var el = document.getElementById(id); if (el) el.remove() })
     touchLayer(false)
+  }
+
+  // Test 8: PRISM's TV page puts everything in one full-screen layer at the top z-index (`.tv`, pointer-events none) and
+  // fades Cast's touch layer (opacity 0). The player goes inside that layer as its first child, as phase 2 will.
+  function prismLayer(box) {
+    var layer = document.createElement('div')
+    layer.id = 'prismtv'
+    layer.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none'
+    document.body.appendChild(layer)
+    box.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;background:#000'
+    layer.appendChild(box)
+    var fade = document.createElement('style')
+    fade.id = 'prismfade'
+    fade.textContent = 'touch-controls { opacity: 0; }'
+    document.head.appendChild(fade)
+    log('info', 'PRISM-like layer: player inside a full-screen layer at z 2147483647, touch-controls faded · on top of the player: ' + topAt() + ' · focus ' + focusName())
+  }
+  // The squeeze-back sizes (percent of the screen; the screen is 16:9, so height = width): held 10 s each, snapped, then
+  // animated. Sampled 3 s and 9 s after each change.
+  var SIZES = [['full', 0, 0, 100], ['banner', 9, 2, 82], ['guide', 37, 5, 58], ['full', 0, 0, 100]]
+  function stats(p) {
+    return safe(function () { var s = p.getPlaybackStats(); return s.videoResolution + ' ' + s.fps + ' fps, skipped ' + s.skippedFrames + ', buffer ' + Math.round(s.bufferSize * 10) / 10 + ' s' }) +
+      ' · paused ' + safe(function () { return p.isPaused() }) + ' · t ' + safe(function () { return Math.round(p.getCurrentTime()) })
+  }
+  function sizeSequence(me, box) {
+    var steps = []
+    ;['snapped', 'animated'].forEach(function (how) { SIZES.forEach(function (s) { steps.push({ how: how, size: s }) }) })
+    steps.forEach(function (st, i) {
+      me.timers.push(setTimeout(function () {
+        if (me !== current) return
+        box.style.transition = st.how === 'animated' ? 'left .3s, top .3s, width .3s, height .3s' : 'none'
+        box.style.left = st.size[1] + '%'; box.style.top = st.size[2] + '%'; box.style.width = st.size[3] + '%'; box.style.height = st.size[3] + '%'
+        log('info', 'size ' + st.size[0] + ' (' + st.how + ')')
+        ;[3000, 9000].forEach(function (after) {
+          me.timers.push(setTimeout(function () {
+            if (me === current && me.api.player) log('report', '[' + st.size[0] + ' ' + st.how + ' +' + after / 1000 + ' s] ' + stats(me.api.player) + ' · frame uncovered ' + me.visible)
+          }, after))
+        })
+      }, i * 10000))
+    })
+    me.timers.push(setTimeout(function () { if (me === current) vodCheck(me) }, steps.length * 10000))
+  }
+  // Which id form setVideo takes: 'v<id>' first, then the bare id, each given 15 s.
+  function vodCheck(me) {
+    var p = me.api.player
+    if (!settings.vod) { log('info', 'no VOD id set on the sender: setVideo not tried'); return }
+    var tryForm = function (form, next) {
+      try { p.setVideo(form, 60) } catch (x) { log('error', 'setVideo("' + form + '") threw: ' + x.message) }
+      log('arm', 'setVideo("' + form + '", 60)')
+      me.timers.push(setTimeout(function () {
+        if (me !== current) return
+        var t = safe(function () { return p.getCurrentTime() })
+        var video = safe(function () { return p.getVideo() })
+        var plays = typeof t === 'number' && t >= 60 && safe(function () { return p.isPaused() }) === false
+        log('report', '[setVideo "' + form + '" +15 s] plays ' + plays + ' · getVideo ' + video + ' · ' + stats(p))
+        if (!plays && next) next()
+      }, 15000))
+    }
+    tryForm('v' + settings.vod, function () { tryForm(settings.vod, null) })
+  }
+  // Every 10 s for the whole test: the picture's clock, so an ad (or a gate) shows up as time standing still.
+  function clockLog(me) {
+    var last = null
+    ;(function tick() {
+      if (me !== current) return
+      var p = me.api.player
+      if (p) {
+        var t = safe(function () { return p.getCurrentTime() })
+        log('report', '[clock] ' + safe(function () { return p.getChannel() }) + ' · moved ' + (typeof t === 'number' && typeof last === 'number' ? Math.round((t - last) * 10) / 10 + ' s' : '-') + ' · ' + stats(p))
+        last = t
+      }
+      me.timers.push(setTimeout(tick, 10000))
+    })()
   }
 
   // Twitch will not start a player it thinks is covered, and the Gen 5 log shows Cast's own touch layer (an element
@@ -198,8 +272,13 @@
     }
     log('arm', '▶ ' + LABEL[arm] + (arm.indexOf('twitch') === 0 ? ' · ' + settings.channel : ' · ' + (arm === 'youtube-live' ? settings.live : settings.video)))
 
-    if (arm === 'twitch-sdk' || arm === 'twitch-clear' || arm === 'twitch-above' || arm === 'twitch-surf') {
+    if (arm === 'twitch-sdk' || arm === 'twitch-clear' || arm === 'twitch-above' || arm === 'twitch-surf' || arm === 'twitch-prism') {
       if (arm === 'twitch-clear') touchLayer(true)
+      if (arm === 'twitch-prism') {
+        prismLayer(box)
+        me.surf = { list: settings.channels.slice(), i: 0, n: 0, pending: null }
+        log('info', 'channels: ' + me.surf.list.join(', ') + (settings.vod ? ' · VOD ' + settings.vod : '') + ' · ▲ ▼ change channel; sizes change by themselves every 10 s; press play / pause once')
+      }
       // touch-controls is position fixed, z-index 1000000, in the page's root stacking context: a higher z wins.
       if (arm === 'twitch-above' || arm === 'twitch-surf') {
         if (arm === 'twitch-surf') stage.classList.add('full')
@@ -228,7 +307,11 @@
             log('info', 'player has no addEventListener (as on the site)')
           }
         })
-        embed.addEventListener(Twitch.Embed.VIDEO_PLAY, function () { if (me.surf) every('VIDEO_PLAY'); else once('VIDEO_PLAY'); tuned(me, 'VIDEO_PLAY') })
+        embed.addEventListener(Twitch.Embed.VIDEO_PLAY, function () {
+          if (me.surf) every('VIDEO_PLAY'); else once('VIDEO_PLAY')
+          tuned(me, 'VIDEO_PLAY')
+          if (arm === 'twitch-prism' && !me.sequenced) { me.sequenced = true; sizeSequence(me, box); clockLog(me) }
+        })
         // Some SDK versions pass player events through the embed as well.
         ;['playing', 'pause', 'ended', 'playbackBlocked', 'offline', 'online'].forEach(function (e) {
           try {
@@ -453,6 +536,7 @@
     if (!d || typeof d !== 'object') return
     if (d.type === 'settings') {
       ;['live', 'video'].forEach(function (k) { if (typeof d[k] === 'string' && d[k]) settings[k] = d[k].trim() })
+      if (typeof d.vod === 'string') settings.vod = /^[0-9]{6,12}$/.test(d.vod.trim()) ? d.vod.trim() : ''
       var list = channelList(d.channels || d.channel)
       if (list.length) { settings.channels = list; settings.channel = list[0] }
       log('info', 'settings: twitch ' + (settings.channels.join(', ') || '(none)') + ', live ' + settings.live + ', video ' + settings.video)
