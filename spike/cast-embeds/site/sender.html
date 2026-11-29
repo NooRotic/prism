@@ -30,10 +30,11 @@
   <li>Tap the Cast icon and pick the TV. The icon only shows once a device on this Wi-Fi can run the lab app.</li>
   <li>Run each test (here, or ◀ ▶ on the remote). Give each one about 30 seconds, and note: picture? sound? smooth?</li>
   <li>While one plays, press ◀ ▶ ▲ ▼ OK on the remote, and Back <b>once</b>. The log shows whether the keys still reach PRISM.</li>
+  <li>Test 7 fills the screen with one Twitch player. Type <b>two or three live channels</b>, separated by commas; ▲ ▼ on the remote change channel on that player, and OK covers the bottom of the picture with a banner for 5 seconds. The TV shows only the picture: the log is here.</li>
   <li>Tap <b>Copy log</b> and paste it into the chat, with what you saw and heard for each test.</li>
 </ol>
 <div class="row">
-  <label>Twitch channel <input id="channel" placeholder="live channel" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>Twitch channels (test 7: two or three, commas) <input id="channel" placeholder="live channel, another, a third" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <label>YouTube live id <input id="live" placeholder="live video id" autocomplete="off" spellcheck="false"></label>
   <label>YouTube video id <input id="video" value="aqz-KE-bpKQ" autocomplete="off" spellcheck="false"></label>
 </div>
@@ -45,6 +46,7 @@
   <button class="yt" data-arm="youtube-video" disabled>4 YouTube video</button>
   <button class="tw" data-arm="twitch-clear" disabled>5 Twitch, touch layer hidden</button>
   <button class="tw" data-arm="twitch-above" disabled>6 Twitch, player above touch layer</button>
+  <button class="tw" data-arm="twitch-surf" disabled>7 Twitch surf, full screen</button>
   <button id="report" disabled>Report</button>
   <button id="focus" disabled>Take keys back</button>
   <button id="clear" disabled>Clear</button>
@@ -70,6 +72,7 @@
     return m ? m[1] : t
   }
   function channelName(text) { return (text || '').trim().replace(/^.*twitch\.tv\//i, '').split(/[/?#]/)[0] }
+  function channelNames(text) { return (text || '').split(/[,\s]+/).map(channelName).filter(Boolean) }
   function check() {
     var bad = ['live', 'video'].filter(function (id) { var v = videoId($(id).value); return v && !/^[A-Za-z0-9_-]{11}$/.test(v) })
     if (bad.length) {
@@ -80,7 +83,8 @@
   }
   function settings() {
     check()
-    send({ type: 'settings', channel: channelName($('channel').value), live: videoId($('live').value), video: videoId($('video').value) })
+    var list = channelNames($('channel').value)
+    send({ type: 'settings', channel: list[0] || '', channels: list, live: videoId($('live').value), video: videoId($('video').value) })
   }
   function enable() { document.querySelectorAll('button[data-arm], #report, #focus, #clear').forEach(function (b) { b.disabled = !session }) }
 

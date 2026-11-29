@@ -15,6 +15,11 @@
   /* Nothing may be drawn over the Twitch embed (its visibility check turns autoplay off), so the panel sits beside it. */
   #stage { position: fixed; left: 2vw; top: 4vh; width: 64vw; height: 36vw; z-index: 1; background: #000; outline: 2px solid #222; }
   #stage > div, #stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* Test 7: the whole screen, as PRISM's TV page would show it. */
+  #stage.full { left: 0; top: 0; width: 100vw; height: 100vh; outline: 0; }
+  /* Test 7's OK: a set-top-box banner over the bottom of the picture (same z as the player, later in the page, so on top). */
+  #banner { position: fixed; left: 0; right: 0; bottom: 0; height: 20vh; z-index: 2147483647; box-sizing: border-box; padding: 0 4vw;
+    display: flex; align-items: center; background: rgba(8, 8, 12, .85); color: #39ff14; font-size: 4vh; }
   #now { position: fixed; left: 2vw; top: calc(4vh + 36vw + 2vh); width: 64vw; z-index: 1; font-size: 2.6vh; }
   #arm { font-size: 4.2vh; color: #39ff14; }
   #help { color: #9aa0b5; margin-top: .6vh; }
@@ -32,7 +37,7 @@
 <div id="stage"></div>
 <div id="now">
   <div id="arm">Starting…</div>
-  <div id="help">◀ ▶ next test · OK sound + play · ▲ take the keys back · ▼ report now · Back twice to leave</div>
+  <div id="help">◀ ▶ next test · OK sound + play · ▲ take the keys back · ▼ report now · Back twice to leave · test 7: ▲ ▼ channel, OK banner</div>
   <div id="lastkey"></div>
 </div>
 <div id="panel"><h1>PRISM lab</h1><ol id="log"></ol></div>
@@ -40,12 +45,19 @@
 (function () {
   var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
   var HOST = location.hostname
-  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear', 'twitch-above']
-  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-above': 'Twitch, Embed SDK, player above Cast touch layer', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
+  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear', 'twitch-above', 'twitch-surf']
+  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-above': 'Twitch, Embed SDK, player above Cast touch layer', 'twitch-surf': 'Twitch, full screen, ▲ ▼ change channel on one player', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
   var YT_STATE = { '-1': 'unstarted', 0: 'ended', 1: 'PLAYING', 2: 'paused', 3: 'buffering', 5: 'cued' }
   var YT_ERR = { 2: 'bad id', 5: 'HTML5 player error', 100: 'not found or private', 101: 'embedding not allowed', 150: 'embedding not allowed', 153: 'no referrer / player config' }
   var query = new URLSearchParams(location.search)
-  var settings = { channel: query.get('channel') || '', live: query.get('live') || '', video: query.get('video') || 'aqz-KE-bpKQ' }
+  // Test 7 surfs a list: "a, b, c" (or twitch.tv links). The other Twitch tests use the first.
+  function channelList(v) {
+    return (Array.isArray(v) ? v : String(v || '').split(/[\s,]+/))
+      .map(function (c) { return String(c).trim().replace(/^.*twitch\.tv\//i, '').split(/[/?#]/)[0] })
+      .filter(function (c) { return /^[A-Za-z0-9_]{1,25}$/.test(c) }).slice(0, 6)
+  }
+  var settings = { channels: channelList(query.get('channel')), live: query.get('live') || '', video: query.get('video') || 'aqz-KE-bpKQ' }
+  settings.channel = settings.channels[0] || ''
   var device = /CrKey/.test(navigator.userAgent) || query.has('tv')
   var context = null
   var started = !device
@@ -99,6 +111,9 @@
     current = null
     stage.innerHTML = ''
     stage.style.zIndex = ''
+    stage.classList.remove('full')
+    var b = document.getElementById('banner')
+    if (b) b.remove()
     touchLayer(false)
   }
 
@@ -182,10 +197,19 @@
     }
     log('arm', '▶ ' + LABEL[arm] + (arm.indexOf('twitch') === 0 ? ' · ' + settings.channel : ' · ' + (arm === 'youtube-live' ? settings.live : settings.video)))
 
-    if (arm === 'twitch-sdk' || arm === 'twitch-clear' || arm === 'twitch-above') {
+    if (arm === 'twitch-sdk' || arm === 'twitch-clear' || arm === 'twitch-above' || arm === 'twitch-surf') {
       if (arm === 'twitch-clear') touchLayer(true)
       // touch-controls is position fixed, z-index 1000000, in the page's root stacking context: a higher z wins.
-      if (arm === 'twitch-above') { stage.style.zIndex = '2147483647'; log('info', 'player raised above the touch layer · now on top of the player: ' + topAt() + ' · focus ' + focusName()) }
+      if (arm === 'twitch-above' || arm === 'twitch-surf') {
+        if (arm === 'twitch-surf') stage.classList.add('full')
+        stage.style.zIndex = '2147483647'
+        log('info', 'player raised above the touch layer' + (arm === 'twitch-surf' ? ', full screen' : '') + ' · now on top of the player: ' + topAt() + ' · focus ' + focusName())
+      }
+      if (arm === 'twitch-surf') {
+        me.surf = { list: settings.channels.slice(), i: 0, n: 0, pending: null }
+        if (me.surf.list.length < 2) log('warn', 'Test 7 needs two or three live channels: type them on the sender, separated by commas. ▲ ▼ do nothing with one.')
+        else log('info', 'channels: ' + me.surf.list.join(', ') + ' · ▲ next, ▼ previous, OK puts a banner over the picture for 5 s')
+      }
       twitchReady().then(function () {
         if (me !== current) return
         once('SDK loaded')
@@ -203,10 +227,10 @@
             log('info', 'player has no addEventListener (as on the site)')
           }
         })
-        embed.addEventListener(Twitch.Embed.VIDEO_PLAY, function () { once('VIDEO_PLAY') })
+        embed.addEventListener(Twitch.Embed.VIDEO_PLAY, function () { if (me.surf) every('VIDEO_PLAY'); else once('VIDEO_PLAY'); tuned(me, 'VIDEO_PLAY') })
         // Some SDK versions pass player events through the embed as well.
-        ;['playing', 'playbackBlocked', 'offline', 'online'].forEach(function (e) {
-          try { embed.addEventListener(e, function () { every('embed ' + e) }) } catch (x) { /* not supported */ }
+        ;['playing', 'pause', 'ended', 'playbackBlocked', 'offline', 'online'].forEach(function (e) {
+          try { embed.addEventListener(e, function () { every('embed ' + e); if (e === 'playing' || e === 'offline') tuned(me, e) }) } catch (x) { /* not supported */ }
         })
       }, function (e) { log('error', e.message) })
     }
@@ -277,8 +301,79 @@
     try {
       if (a.yt) { a.yt.unMute(); a.yt.setVolume(100); a.yt.playVideo(); log('info', 'OK: YouTube unMute + play sent') }
       else if (a.player) { a.player.setMuted(false); a.player.play(); log('info', 'OK: Twitch setMuted(false) + play sent') }
+      else if (a.embed) log('info', 'OK: the Twitch player is not ready yet (no VIDEO_READY)')
       else log('info', 'OK: nothing to control (the plain iframe has no API)')
     } catch (e) { log('error', 'OK failed: ' + e.message) }
+  }
+
+  // Test 7. One player for every channel: setChannel() instead of a new embed (a new one took 7-11 s on the Gen 5).
+  // Timed from the key's own timestamp to the next "playing" (or VIDEO_PLAY) the embed reports.
+  function surf(dir, e) {
+    var me = current
+    var s = me && me.surf
+    var p = me && me.api.player
+    if (!p) { log('info', 'channel change: the player is not ready yet'); return }
+    if (s.list.length < 2) { log('warn', 'only one channel: type two or three live channels on the sender, separated by commas'); return }
+    if (s.pending) log('warn', 'channel ' + s.pending.to + ' never reported playing (' + Math.round(performance.now() - s.pending.call) + ' ms)')
+    s.i = (s.i + dir + s.list.length) % s.list.length
+    var to = s.list[s.i]
+    var pd = { to: to, key: e && e.timeStamp ? e.timeStamp : performance.now(), call: performance.now(), n: ++s.n }
+    s.pending = pd
+    try { p.setChannel(to) } catch (x) { s.pending = null; log('error', 'setChannel failed: ' + x.message); return }
+    log('arm', (dir > 0 ? '▲' : '▼') + ' channel ' + (s.i + 1) + '/' + s.list.length + ': setChannel("' + to + '")')
+    me.timers.push(setTimeout(function () {
+      if (me !== current || s.pending !== pd) return
+      s.pending = null
+      log('warn', 'channel ' + to + ': no playing event 20 s after setChannel')
+      surfReport(me, to, '+20 s')
+    }, 20000))
+  }
+  function tuned(me, via) {
+    var s = me.surf
+    if (me !== current || !s || !s.pending) return
+    var pd = s.pending
+    s.pending = null
+    var t = performance.now()
+    var took = Math.round(t - pd.key) + ' ms after the key, ' + Math.round(t - pd.call) + ' ms after setChannel'
+    // An offline channel answers too (Twitch shows its offline page): that is the channel's result, not a failure.
+    if (via === 'offline') { log('event', 'channel ' + pd.to + ' is OFFLINE: said so ' + took); return }
+    log('event', 'channel ' + pd.to + ' playing (' + via + ') ' + took)
+    me.timers.push(setTimeout(function () { if (me === current && s.n === pd.n) surfReport(me, pd.to, '+10 s') }, 10000))
+  }
+  function surfReport(me, to, when) {
+    var p = me.api.player
+    log('report', '[' + to + ' ' + when + '] channel ' + safe(function () { return p.getChannel() }) + ' · paused ' + safe(function () { return p.isPaused() }) +
+      ' · ' + safe(function () { var s = p.getPlaybackStats(); return s.videoResolution + ' ' + s.fps + ' fps, buffer ' + Math.round(s.bufferSize * 10) / 10 + ' s, latency ' + s.hlsLatencyBroadcaster + ' s, skipped ' + s.skippedFrames }) +
+      (me.visible !== undefined ? ' · frame uncovered ' + me.visible : ''))
+  }
+  // Can the TV page draw its banner over a playing Twitch player, or does Twitch stop when it is covered?
+  function bannerTest() {
+    var me = current
+    var p = me && me.api.player
+    if (!p) { log('info', 'OK: the player is not ready yet'); return }
+    if (me.banner) return
+    var b = document.createElement('div')
+    b.id = 'banner'
+    b.textContent = 'PRISM banner test · ' + me.surf.list[me.surf.i] + ' · covers the picture for 5 s'
+    document.body.appendChild(b)
+    me.banner = b
+    var sample = function (label) {
+      if (me !== current) return
+      log('report', '[banner ' + label + '] paused ' + safe(function () { return p.isPaused() }) + ' · ' +
+        safe(function () { var s = p.getPlaybackStats(); return s.fps + ' fps, skipped ' + s.skippedFrames }) + ' · frame uncovered ' + me.visible)
+    }
+    log('info', 'banner over the bottom of the picture · on top there: ' + describe(document.elementFromPoint(innerWidth / 2, innerHeight * 0.9)))
+    sample('shown')
+    me.timers.push(setTimeout(function () { sample('+2.5 s') }, 2500))
+    me.timers.push(setTimeout(function () { if (me.banner) { me.banner.remove(); me.banner = null; if (me === current) log('info', 'banner gone') } }, 5000))
+    me.timers.push(setTimeout(function () { sample('2.5 s after it went') }, 7500))
+    // In a desktop browser Twitch pauses ~0.2 s after the banner covers it and stays paused once it is gone.
+    // Does play() bring it back (what PRISM's TV page would do after its banner)?
+    me.timers.push(setTimeout(function () {
+      if (me !== current || safe(function () { return p.isPaused() }) !== true) return
+      try { p.play(); log('info', 'still paused after the banner: play() sent') } catch (x) { log('error', 'play() failed: ' + x.message) }
+      me.timers.push(setTimeout(function () { sample('2.5 s after play()') }, 2500))
+    }, 7600))
   }
   function takeKeysBack() {
     var before = focusName()
@@ -292,6 +387,7 @@
   // Keys. Logged with where the focus is, because an embed that takes the focus would swallow them.
   var lastBack = -1e9
   var passBack = false
+  var lastKeyStamp = 0
   var seen = typeof WeakSet === 'function' ? new WeakSet() : { has: function () { return false }, add: function () {} }
   function onKey(where) {
     return function (e) {
@@ -300,7 +396,13 @@
       var isBack = e.key === 'BrowserBack' || e.key === 'Escape' || e.key === 'Backspace' || e.key === 'GoBack'
       // As in the key test: a claimed Back is claimed on its keyup too, or the device may still act on it.
       if (e.type !== 'keydown') { if (isBack && !passBack) { e.preventDefault(); e.stopPropagation() } return }
-      log('key', 'key="' + e.key + '" keyCode=' + e.keyCode + ' via ' + where + ', focus ' + focusName())
+      // waited: from the key's own timestamp to this handler (time spent queued on the page's thread).
+      // pressed ... after: between two keys' timestamps, so a burst that left the remote together shows as such.
+      var waited = e.timeStamp ? Math.round(performance.now() - e.timeStamp) + ' ms' : 'unknown'
+      var gap = lastKeyStamp && e.timeStamp ? Math.round(e.timeStamp - lastKeyStamp) : -1
+      if (e.timeStamp) lastKeyStamp = e.timeStamp
+      log('key', 'key="' + e.key + '" keyCode=' + e.keyCode + ' via ' + where + ', focus ' + focusName() + ' · waited ' + waited +
+        (gap >= 0 && gap < 5000 ? ' · pressed ' + gap + ' ms after the last key' : ''))
       document.getElementById('lastkey').textContent = 'Key reached the page: ' + e.key + ' (focus ' + focusName() + ')'
       if (isBack) {
         passBack = e.timeStamp - lastBack < 3000
@@ -310,11 +412,12 @@
         return
       }
       var handled = true
+      var surfing = !!(current && current.surf)
       if (e.key === 'ArrowRight') run(ARMS[(armIndex + 1) % ARMS.length])
       else if (e.key === 'ArrowLeft') run(ARMS[(armIndex + ARMS.length - 1) % ARMS.length])
-      else if (e.key === 'Enter') soundAndPlay()
-      else if (e.key === 'ArrowUp') takeKeysBack()
-      else if (e.key === 'ArrowDown') report('asked')
+      else if (e.key === 'Enter') { if (surfing) bannerTest(); else soundAndPlay() }
+      else if (e.key === 'ArrowUp') { if (surfing) surf(1, e); else takeKeysBack() }
+      else if (e.key === 'ArrowDown') { if (surfing) surf(-1, e); else report('asked') }
       else handled = false
       if (handled) { e.preventDefault(); e.stopPropagation() }
     }
@@ -339,8 +442,10 @@
   function handle(d) {
     if (!d || typeof d !== 'object') return
     if (d.type === 'settings') {
-      ;['channel', 'live', 'video'].forEach(function (k) { if (typeof d[k] === 'string' && d[k]) settings[k] = d[k].trim() })
-      log('info', 'settings: twitch ' + (settings.channel || '(none)') + ', live ' + settings.live + ', video ' + settings.video)
+      ;['live', 'video'].forEach(function (k) { if (typeof d[k] === 'string' && d[k]) settings[k] = d[k].trim() })
+      var list = channelList(d.channels || d.channel)
+      if (list.length) { settings.channels = list; settings.channel = list[0] }
+      log('info', 'settings: twitch ' + (settings.channels.join(', ') || '(none)') + ', live ' + settings.live + ', video ' + settings.video)
     }
     if (d.type === 'arm' && ARMS.indexOf(d.arm) !== -1) run(d.arm)
     if (d.type === 'clear') { clear(); document.getElementById('arm').textContent = 'Cleared'; log('arm', '■ cleared') }
