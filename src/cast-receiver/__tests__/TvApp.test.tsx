@@ -581,7 +581,9 @@ describe('what it tells PRISM', () => {
     await playing()
     plays(3000)
     expect(sent.map((m) => m.state)).toEqual(['idle', 'tuning', 'playing'])
-    expect(sent.at(-1)).toEqual({ v: 1, type: 'now', id: 'news', name: 'News One', state: 'playing' })
+    expect(sent.at(-1)).toEqual({
+      v: 1, type: 'now', id: 'news', name: 'News One', state: 'playing', kind: 'hls', login: null, reason: null, surf: null, quality: null, at: null, duration: null,
+    })
   })
 })
 

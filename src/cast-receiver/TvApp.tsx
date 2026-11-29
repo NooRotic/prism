@@ -157,7 +157,21 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
     let last = tuner.view()
-    const tell = () => sendNow({ v: 1, type: 'now', id: last.stream?.id ?? null, name: last.stream?.name ?? '', state: last.state })
+    const tell = () =>
+      sendNow({
+        v: 1,
+        type: 'now',
+        id: last.stream?.id ?? null,
+        name: last.stream?.name ?? '',
+        state: last.state,
+        kind: last.stream?.kind ?? 'hls',
+        login: null,
+        reason: null,
+        surf: null,
+        quality: null,
+        at: null,
+        duration: null,
+      })
     tell()
     const off = tuner.subscribe(() => {
       const before = last

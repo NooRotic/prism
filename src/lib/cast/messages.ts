@@ -11,14 +11,84 @@ export const CAST_APP_ID: string = (import.meta.env.VITE_CAST_APP_ID as string |
 const TV_STATES = ['tuning', 'playing', 'buffering', 'paused', 'failed', 'ended', 'idle'] as const
 export type TvState = (typeof TV_STATES)[number]
 
-/** TV to PRISM: what is on. */
+/** Why a channel is not playing, when the TV knows. */
+export type FailReason = 'offline' | 'not-embeddable' | 'blocked'
+const FAIL_REASONS: readonly FailReason[] = ['offline', 'not-embeddable', 'blocked']
+
+/** Which list Up and Down move through. */
+export type SurfListKey = 'favorites' | 'group' | 'all' | 'twitch-live' | 'youtube'
+const SURF_LISTS: readonly SurfListKey[] = ['favorites', 'group', 'all', 'twitch-live', 'youtube']
+
+/** A key of the computer's remote panel. */
+export type RemoteKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'guide'
+const REMOTE_KEYS: readonly RemoteKey[] = ['up', 'down', 'left', 'right', 'ok', 'back', 'guide']
+
+/** Every kind a phase 2 TV plays. */
+export const TV_KINDS: ChannelKind[] = ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube']
+/** Entries per list in a `lists` message: about 20 KB, well under Cast's 64 KB. */
+export const MAX_LIST = 200
+
+/** TV to PRISM: what is on. A phase 1 TV sends only v, type, id, name and state. */
 export interface NowMessage {
   v: 1
   type: 'now'
+  /** The stream's id, the Twitch login, or the video id, depending on the kind. */
   id: string | null
   name: string
   state: TvState
+  kind: ChannelKind
+  /** A VOD's channel. */
+  login: string | null
+  reason: FailReason | null
+  surf: { list: SurfListKey; name: string; count: number } | null
+  /** Such as '1080p60'. */
+  quality: string | null
+  /** Seconds into a VOD or a video, and its length. */
+  at: number | null
+  duration: number | null
 }
+
+/** PRISM to TV: play this Twitch channel, recording or YouTube video. */
+export interface WatchMessage {
+  v: 1
+  type: 'watch'
+  channel: EmbedChannel
+}
+
+/** PRISM to TV: the lists Up and Down move through for Twitch and YouTube. A list left out is kept as it was. */
+export interface ListsMessage {
+  v: 1
+  type: 'lists'
+  twitchLive?: TwitchListEntry[]
+  youtube?: YoutubeListEntry[]
+}
+
+/** PRISM to TV: a key of the remote panel, taken as one press. */
+export interface KeyMessage {
+  v: 1
+  type: 'key'
+  key: RemoteKey
+}
+
+/** PRISM to TV: play, pause or seek what is on. Volume and mute are Cast's own, not a message. */
+export interface ControlMessage {
+  v: 1
+  type: 'control'
+  action: 'play' | 'pause' | 'seek'
+  /** Seconds, for seek. */
+  value?: number
+}
+
+/** TV to PRISM: what this TV plays. A TV that never says so is a phase 1 TV. */
+export interface CapsMessage {
+  v: 1
+  type: 'caps'
+  tv: 2
+  kinds: ChannelKind[]
+}
+
+/** Everything the TV accepts from PRISM on the namespace. */
+export type ToTv = ContextMessage | WatchMessage | ListsMessage | KeyMessage | ControlMessage
 
 /** PRISM to TV: the viewer's stars changed. */
 export interface ContextMessage {
@@ -157,11 +227,102 @@ function favoriteIds(value: unknown): string[] | null {
   return [...new Set(value.filter(isId))].slice(0, MAX_FAVORITES)
 }
 
+const oneOf = <T extends string>(known: readonly T[], value: unknown): T | null => known.find((k) => k === value) ?? null
+const numberOrNull = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null)
+
+function surfOf(raw: unknown): NowMessage['surf'] {
+  if (typeof raw !== 'object' || raw === null) return null
+  const rec = raw as Record<string, unknown>
+  const list = oneOf(SURF_LISTS, rec.list)
+  const name = nameOf(rec.name)
+  const count = typeof rec.count === 'number' && Number.isInteger(rec.count) && rec.count >= 0 ? rec.count : null
+  return list && name !== null && count !== null ? { list, name, count } : null
+}
+
+/** A phase 1 TV's `now` has no kind: it is an HLS one, with nothing new. An unknown reason is read as none. */
 export function parseNow(raw: unknown): NowMessage | null {
   const rec = record(raw)
   if (!rec || rec.type !== 'now' || !isIdOrNull(rec.id) || typeof rec.name !== 'string') return null
   const state = TV_STATES.find((known) => known === rec.state)
-  return state ? { v: 1, type: 'now', id: rec.id, name: rec.name, state } : null
+  const kind = rec.kind === undefined ? 'hls' : oneOf(TV_KINDS, rec.kind)
+  if (!state || !kind) return null
+  return {
+    v: 1,
+    type: 'now',
+    id: rec.id,
+    name: rec.name,
+    state,
+    kind,
+    login: isLogin(rec.login) ? rec.login : null,
+    reason: oneOf(FAIL_REASONS, rec.reason),
+    surf: surfOf(rec.surf),
+    quality: typeof rec.quality === 'string' && /^[0-9]{3,4}p(60)?$/.test(rec.quality) ? rec.quality : null,
+    at: numberOrNull(rec.at),
+    duration: numberOrNull(rec.duration),
+  }
+}
+
+function listOf<T>(raw: unknown, read: (item: unknown) => T | null, key: (item: T) => string): T[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const item of raw) {
+    const entry = read(item)
+    if (entry === null || seen.has(key(entry))) continue
+    seen.add(key(entry))
+    out.push(entry)
+    if (out.length === MAX_LIST) break
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function twitchEntry(raw: unknown): TwitchListEntry | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const rec = raw as Record<string, unknown>
+  const name = nameOf(rec.name)
+  if (!isLogin(rec.login) || name === null) return null
+  return { login: rec.login, name, game: nameOf(rec.game), logo: safeLogo(rec.logo) }
+}
+
+function youtubeEntry(raw: unknown): YoutubeListEntry | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const rec = raw as Record<string, unknown>
+  const name = nameOf(rec.name)
+  if (!isYoutubeId(rec.videoId) || name === null) return null
+  return { videoId: rec.videoId, name, live: rec.live === true, logo: safeLogo(rec.logo) }
+}
+
+/** Everything PRISM sends the TV on the namespace, parsed strictly; anything else is null and ignored. */
+export function parseToTv(raw: unknown): ToTv | null {
+  const rec = record(raw)
+  if (!rec) return null
+  if (rec.type === 'context') return parseContext(rec)
+  if (rec.type === 'watch') {
+    const channel = parseChannel(rec.channel)
+    return channel ? { v: 1, type: 'watch', channel } : null
+  }
+  if (rec.type === 'lists') {
+    const twitchLive = listOf(rec.twitchLive, twitchEntry, (e) => e.login)
+    const youtube = listOf(rec.youtube, youtubeEntry, (e) => e.videoId)
+    if (!twitchLive && !youtube) return null
+    return { v: 1, type: 'lists', ...(twitchLive ? { twitchLive } : {}), ...(youtube ? { youtube } : {}) }
+  }
+  if (rec.type === 'key') {
+    const key = oneOf(REMOTE_KEYS, rec.key)
+    return key ? { v: 1, type: 'key', key } : null
+  }
+  if (rec.type === 'control') {
+    if (rec.action === 'play' || rec.action === 'pause') return { v: 1, type: 'control', action: rec.action }
+    const value = numberOrNull(rec.value)
+    return rec.action === 'seek' && value !== null ? { v: 1, type: 'control', action: 'seek', value } : null
+  }
+  return null
+}
+
+export function parseCaps(raw: unknown): CapsMessage | null {
+  const rec = record(raw)
+  if (!rec || rec.type !== 'caps' || rec.tv !== 2 || !Array.isArray(rec.kinds)) return null
+  return { v: 1, type: 'caps', tv: 2, kinds: TV_KINDS.filter((kind) => (rec.kinds as unknown[]).includes(kind)) }
 }
 
 export function parseContext(raw: unknown): ContextMessage | null {

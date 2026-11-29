@@ -1,4 +1,4 @@
-import { channelId, contentType, fromEntry, isEmbed, parseChannel, parseContext, parseLoadData, parseNow, safeLogo } from '../messages'
+import { channelId, contentType, fromEntry, isEmbed, MAX_LIST, parseCaps, parseChannel, parseContext, parseLoadData, parseNow, parseToTv, safeLogo, TV_KINDS, type ListsMessage } from '../messages'
 
 const NOW = { v: 1, type: 'now', id: 'abc123', name: 'News One', state: 'playing' }
 const CONTEXT = { v: 1, type: 'context', favorites: ['a', 'b'] }
@@ -6,8 +6,8 @@ const LOAD = { v: 1, id: 'abc123', kind: 'hls', live: true, favorites: ['a'], gr
 
 describe('parseNow', () => {
   it('reads an object and a JSON string', () => {
-    expect(parseNow(NOW)).toEqual(NOW)
-    expect(parseNow(JSON.stringify(NOW))).toEqual(NOW)
+    expect(parseNow(NOW)).toMatchObject(NOW)
+    expect(parseNow(JSON.stringify(NOW))).toMatchObject(NOW)
   })
 
   it('reads a channel with no id', () => {
@@ -101,5 +101,62 @@ describe('channels of every kind', () => {
     expect(channelId({ id: null, name: 'pasted', url: 'https://a/b.m3u8', kind: 'hls', live: true, logo: null })).toBeNull()
     expect(isEmbed({ kind: 'twitch', login: 'vio', name: 'vio', logo: null })).toBe(true)
     expect(isEmbed({ id: 'news', name: 'News', url: 'https://a/b.m3u8', kind: 'hls', live: true, logo: null })).toBe(false)
+  })
+})
+
+describe('the phase 2 messages', () => {
+  const tw = (i: number) => ({ login: `user_${i}`, name: `U${i}`, game: null, logo: null })
+
+  it('reads a phase 1 TV\'s now as an HLS one, with nothing new', () => {
+    expect(parseNow({ v: 1, type: 'now', id: 'news', name: 'News', state: 'playing' })).toEqual({
+      v: 1, type: 'now', id: 'news', name: 'News', state: 'playing', kind: 'hls', login: null, reason: null, surf: null, quality: null, at: null, duration: null,
+    })
+  })
+
+  it('reads the kind, a VOD\'s login, the reason, what Up / Down go through, the quality and the position', () => {
+    expect(parseNow({ v: 1, type: 'now', kind: 'twitch-vod', id: '2231234567', login: 'vio', name: 'last night', state: 'playing', surf: { list: 'twitch-live', name: 'Twitch Live', count: 3 }, quality: '1080p60', at: 125.5, duration: 3600 }))
+      .toMatchObject({ kind: 'twitch-vod', id: '2231234567', login: 'vio', surf: { list: 'twitch-live', name: 'Twitch Live', count: 3 }, quality: '1080p60', at: 125.5, duration: 3600 })
+  })
+
+  it('reads an unknown reason as none, and keeps the rest of the message', () => {
+    expect(parseNow({ v: 1, type: 'now', kind: 'twitch', id: 'vio', name: 'vio', state: 'failed', reason: 'mature' })).toMatchObject({ kind: 'twitch', state: 'failed', reason: null })
+    expect(parseNow({ v: 1, type: 'now', kind: 'twitch', id: 'vio', name: 'vio', state: 'failed', reason: 'offline' })).toMatchObject({ reason: 'offline' })
+  })
+
+  it('refuses a now of a kind it does not know', () => {
+    expect(parseNow({ v: 1, type: 'now', kind: 'kick', id: 'x', name: 'x', state: 'playing' })).toBeNull()
+  })
+
+  it('caps each list at 200, drops bad entries and duplicates', () => {
+    const m = parseToTv({ v: 1, type: 'lists', twitchLive: [...Array.from({ length: 250 }, (_, i) => tw(i)), { login: 'BAD LOGIN', name: 'x' }, tw(1)] }) as ListsMessage
+    expect(m.twitchLive).toHaveLength(MAX_LIST)
+    expect(new Set(m.twitchLive!.map((e) => e.login)).size).toBe(MAX_LIST)
+  })
+
+  it('leaves out a list that is missing or empty, so a signed-out sender cannot wipe the TV\'s', () => {
+    const m = parseToTv({ v: 1, type: 'lists', twitchLive: [], youtube: [{ videoId: 'aqz-KE-bpKQ', name: 'b', live: false, logo: null }] }) as ListsMessage
+    expect(m.twitchLive).toBeUndefined()
+    expect(m.youtube).toEqual([{ videoId: 'aqz-KE-bpKQ', name: 'b', live: false, logo: null }])
+    expect(parseToTv({ v: 1, type: 'lists' })).toBeNull()
+    expect(parseToTv({ v: 1, type: 'lists', twitchLive: [{ login: 'BAD LOGIN', name: 'x' }] })).toBeNull()
+  })
+
+  it('takes the keys, controls and watches it knows, and nothing else', () => {
+    expect(parseToTv({ v: 1, type: 'key', key: 'guide' })).toEqual({ v: 1, type: 'key', key: 'guide' })
+    expect(parseToTv({ v: 1, type: 'key', key: 'ArrowUp' })).toBeNull()
+    expect(parseToTv({ v: 1, type: 'control', action: 'seek', value: 90 })).toEqual({ v: 1, type: 'control', action: 'seek', value: 90 })
+    expect(parseToTv({ v: 1, type: 'control', action: 'pause', value: 7 })).toEqual({ v: 1, type: 'control', action: 'pause' })
+    expect(parseToTv({ v: 1, type: 'control', action: 'seek', value: -1 })).toBeNull()
+    expect(parseToTv({ v: 1, type: 'control', action: 'volume', value: 0.5 })).toBeNull()
+    expect(parseToTv({ v: 1, type: 'watch', channel: { kind: 'twitch', login: 'vio', name: 'vio', logo: null } })).toEqual({ v: 1, type: 'watch', channel: { kind: 'twitch', login: 'vio', name: 'vio', logo: null } })
+    expect(parseToTv({ v: 1, type: 'watch', channel: { kind: 'hls', url: 'https://x' } })).toBeNull()
+    expect(parseToTv({ v: 2, type: 'key', key: 'up' })).toBeNull()
+    expect(parseToTv(JSON.stringify({ v: 1, type: 'context', favorites: ['a'] }))).toEqual({ v: 1, type: 'context', favorites: ['a'] })
+  })
+
+  it('reads caps, keeping only the kinds it knows', () => {
+    expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls', 'twitch', 'kick'] })).toEqual({ v: 1, type: 'caps', tv: 2, kinds: ['hls', 'twitch'] })
+    expect(parseCaps({ v: 1, type: 'caps', kinds: ['hls'] })).toBeNull()
+    expect(TV_KINDS).toEqual(['hls', 'dash', 'twitch', 'twitch-vod', 'youtube'])
   })
 })
