@@ -1,4 +1,4 @@
-import { clockParts, debugLine, type DebugInput } from '../tvText'
+import { clockParts, debugLine, type DebugInput, qualityLabel } from '../tvText'
 
 const base: DebugInput = { state: 'tuning', sinceTuneMs: 1420, startedInMs: null, report: { engine: 'shaka', step: 'PLAYER_LOADING' }, kind: 'hls', live: true, place: { at: 12, of: 58 } }
 const PLAYING = { engine: 'shaka', step: 'PLAYING', width: 1920, height: 1080, bitrate: 6.2e6, bandwidth: 4.1e7, buffered: 8.4, behindLive: 4.1, dropped: 0 }
@@ -84,5 +84,14 @@ describe('the clock', () => {
 
   it('works with no locale or zone given', () => {
     expect(clockParts(at).time).toMatch(/^\d{1,2}\D\d{2}$/)
+  })
+})
+
+describe('qualityLabel', () => {
+  it('labels height, and 60 when the player says about 60 frames a second', () => {
+    expect(qualityLabel({ engine: 'twitch', step: null, height: 1080, fps: 59 })).toBe('1080p60')
+    expect(qualityLabel({ engine: 'shaka', step: null, height: 720 })).toBe('720p')
+    expect(qualityLabel({ engine: 'twitch', step: null, height: 1080, fps: 30 })).toBe('1080p')
+    expect(qualityLabel({ engine: 'shaka', step: null })).toBeNull()
   })
 })

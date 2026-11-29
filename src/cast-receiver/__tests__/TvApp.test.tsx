@@ -2,8 +2,8 @@ import { Resvg } from '@resvg/resvg-js'
 import { act, render, screen, within } from '@testing-library/react'
 import jsQR from 'jsqr'
 import { shareUrl } from '../../lib/cast/qrCode'
-import type { CastLoadData, CastStream, ContextMessage, FailReason, NowMessage } from '../../lib/cast/messages'
-import type { CastEngine, EngineReport, EngineSample } from '../../lib/cast/tuner'
+import type { CastChannel, CastLoadData, CastStream, FailReason, NowMessage, ToTv } from '../../lib/cast/messages'
+import type { CastEngine, EngineReport, EngineSample, PlayEngine } from '../../lib/cast/tuner'
 import { loadStreamSnapshot, refreshStreamSnapshot, type StreamEntry, type StreamSnapshot } from '../../lib/streamsApi'
 import { fetchTvSettings } from '../../lib/tvSettingsApi'
 import TvApp from '../TvApp'
@@ -24,7 +24,7 @@ let report: EngineReport
 let reportCalls: number
 let loads: CastStream[]
 let senderLoad: (stream: CastStream, data: CastLoadData | null) => void
-let sendContext: (message: ContextMessage) => void
+let sendMessage: (message: ToTv) => void
 let engineError: (reason: FailReason | null) => void
 let sent: NowMessage[]
 const leave = vi.fn()
@@ -53,6 +53,32 @@ const engine: CastEngine = {
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms))
 
+/** A Twitch or YouTube player the test drives: what it plays, its clock and its length are set by hand. */
+function embedFake(name: string) {
+  const errors = new Set<(reason: FailReason | null) => void>()
+  const fake = {
+    sample: null as EngineSample | null,
+    report: { engine: name, step: null } as EngineReport,
+    fail: (reason: FailReason | null) => act(() => errors.forEach((l) => l(reason))),
+    engine: undefined as unknown as PlayEngine & { load: ReturnType<typeof vi.fn>; control: ReturnType<typeof vi.fn> },
+  }
+  fake.engine = {
+    load: vi.fn<(channel: CastChannel) => Promise<void>>(async () => {}),
+    stop: vi.fn(),
+    sample: () => fake.sample,
+    report: () => fake.report,
+    onError: (l) => {
+      errors.add(l)
+      return () => errors.delete(l)
+    },
+    control: vi.fn(),
+  } as typeof fake.engine
+  return fake
+}
+let twitch: ReturnType<typeof embedFake>
+let youtube: ReturnType<typeof embedFake>
+const send = (message: ToTv) => act(() => sendMessage(message))
+
 /** A key with its own time, as the device stamps it. */
 function key(name: string, type: 'keydown' | 'keyup' = 'keydown') {
   const event = new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true })
@@ -79,13 +105,15 @@ function plays(ms: number) {
 async function open(list: StreamSnapshot | null = LIST) {
   vi.mocked(loadStreamSnapshot).mockResolvedValue(list ? { kind: 'ready', snapshot: list } : { kind: 'unavailable' })
   vi.mocked(refreshStreamSnapshot).mockResolvedValue({ kind: 'unavailable' })
+  twitch = embedFake('twitch')
+  youtube = embedFake('youtube')
   const utils = render(
     <TvApp
-      engine={engine}
+      engines={{ stream: engine, twitch: twitch.engine, youtube: youtube.engine }}
       sendNow={(m) => sent.push(m)}
       leave={leave}
-      onContext={(l) => {
-        sendContext = l
+      onMessage={(l) => {
+        sendMessage = l
         return () => {}
       }}
     />,
@@ -181,7 +209,7 @@ describe('flipping with the guide closed', () => {
 
   it('moves through the favorites of the latest star on the computer', async () => {
     await playing()
-    act(() => sendContext({ v: 1, type: 'context', favorites: ['news', 'sports'] }))
+    act(() => sendMessage({ v: 1, type: 'context', favorites: ['news', 'sports'] }))
     press('ArrowDown')
     expect(banner()).toHaveTextContent('Sports Live')
   })
@@ -281,7 +309,7 @@ describe('the guide', () => {
     press('ArrowLeft') // the last group: Fun
     press('ArrowDown')
     expect(highlighted()).toHaveTextContent('Retro Films')
-    act(() => sendContext({ v: 1, type: 'context', favorites: [] })) // Favorites goes: one group fewer
+    act(() => sendMessage({ v: 1, type: 'context', favorites: [] })) // Favorites goes: one group fewer
     expect(highlighted()).toHaveTextContent('Retro Films')
     press('Enter')
     expect(loads.map((s) => s.id)).toEqual(['films'])
@@ -583,7 +611,7 @@ describe('what it tells PRISM', () => {
     plays(3000)
     expect(sent.map((m) => m.state)).toEqual(['idle', 'tuning', 'playing'])
     expect(sent.at(-1)).toEqual({
-      v: 1, type: 'now', id: 'news', name: 'News One', state: 'playing', kind: 'hls', login: null, reason: null, surf: null, quality: null, at: null, duration: null,
+      v: 1, type: 'now', id: 'news', name: 'News One', state: 'playing', kind: 'hls', login: null, reason: null, surf: { list: 'favorites', name: 'Favorites', count: 2 }, quality: null, at: null, duration: null,
     })
   })
 })
@@ -653,5 +681,118 @@ describe('closing when idle', () => {
     expect(leave).not.toHaveBeenCalled()
     wait(20 * 60_000)
     expect(leave).toHaveBeenCalled()
+  })
+})
+
+describe('Twitch and YouTube on the TV', () => {
+  const TW = (login: string, game: string | null = null) => ({ login, name: login, game, logo: null })
+  const TWITCH = (login: string): CastChannel => ({ kind: 'twitch', login, name: login, logo: null })
+  const VOD = (videoId: string): CastChannel => ({ kind: 'twitch-vod', videoId, name: 'Last night', login: 'vio', at: 0 })
+  const YT = (videoId: string): CastChannel => ({ kind: 'youtube', videoId, name: 'Big Buck Bunny', live: false, logo: null, at: 0 })
+  const LISTS: ToTv = { v: 1, type: 'lists', twitchLive: [TW('audrareins'), TW('denims', 'Fortnite'), TW('vio', 'Just Chatting')] }
+  const watch = (channel: CastChannel): ToTv => ({ v: 1, type: 'watch', channel }) as ToTv
+  const lastNow = () => sent[sent.length - 1]
+  const embedPlays = (fake: ReturnType<typeof embedFake>, time: number) => {
+    fake.sample = { time, paused: false, ended: false, stopped: false }
+    wait(250)
+    fake.sample = { time: time + 0.3, paused: false, ended: false, stopped: false }
+    wait(250)
+  }
+
+  it('plays what the computer sends with watch', async () => {
+    await open()
+    send(watch(TWITCH('vio')))
+    expect(twitch.engine.load).toHaveBeenCalledWith(TWITCH('vio'))
+  })
+
+  it('keeps the follows it has when a message brings only another list', async () => {
+    await open()
+    send(LISTS)
+    send({ v: 1, type: 'lists', youtube: [{ videoId: 'aqz-KE-bpKQ', name: 'Big Buck Bunny', live: false, logo: null }] })
+    send(watch(TWITCH('denims')))
+    press('Enter')
+    expect(document.querySelector('.tv-guide-label')).toHaveTextContent('Twitch Live')
+    expect(highlighted()).toHaveTextContent('denims')
+  })
+
+  it('turns a key from the computer into the same press as the remote', async () => {
+    await playing()
+    send({ v: 1, type: 'key', key: 'ok' })
+    expect(guide()).toBeInTheDocument()
+  })
+
+  it('opens and closes the guide with the computer\'s Guide key', async () => {
+    await playing()
+    send({ v: 1, type: 'key', key: 'guide' })
+    expect(guide()).toBeInTheDocument()
+    wait(700)
+    send({ v: 1, type: 'key', key: 'guide' })
+    expect(guide()).toBeNull()
+  })
+
+  it('tells the computer the kind, the reason and what Up / Down go through', async () => {
+    await open()
+    send(LISTS)
+    send(watch(TWITCH('denims')))
+    twitch.fail('offline')
+    expect(lastNow()).toMatchObject({ kind: 'twitch', id: 'denims', state: 'failed', reason: 'offline', surf: { list: 'twitch-live', name: 'Twitch Live', count: 3 } })
+  })
+
+  it('says a follow is offline, and Up moves on', async () => {
+    await open()
+    send(LISTS)
+    send(watch(TWITCH('denims')))
+    twitch.fail('offline')
+    expect(screen.getByRole('alert')).toHaveTextContent('denims is offline. Press Up or Down for another channel.')
+    press('ArrowUp')
+    wait(1000)
+    expect(twitch.engine.load).toHaveBeenLastCalledWith(expect.objectContaining({ login: 'audrareins' }))
+  })
+
+  it('says a refused video cannot be played on a TV', async () => {
+    await open()
+    send(watch(YT('aqz-KE-bpKQ')))
+    youtube.fail('not-embeddable')
+    expect(screen.getByRole('alert')).toHaveTextContent("Big Buck Bunny can't be played on a TV. Press Up or Down for another channel.")
+  })
+
+  it('passes play, pause and seek to the player that plays', async () => {
+    await open()
+    send(watch(YT('aqz-KE-bpKQ')))
+    send({ v: 1, type: 'control', action: 'pause' })
+    expect(youtube.engine.control).toHaveBeenCalledWith('pause', undefined)
+  })
+
+  it('shows a Twitch row with its game, in Twitch\'s colour', async () => {
+    await open()
+    send(LISTS)
+    send(watch(TWITCH('vio')))
+    press('Enter')
+    const row = highlighted()
+    expect(row).toHaveClass('tv-row-twitch')
+    expect(row).toHaveTextContent('Just Chatting')
+  })
+
+  it('shows the player bar on a VOD with OK, and seeks from where the picture is', async () => {
+    await open()
+    send(watch(VOD('2231234567')))
+    twitch.report = { engine: 'twitch', step: null, duration: 3600 }
+    embedPlays(twitch, 100)
+    press('Enter')
+    expect(screen.getByRole('status', { name: 'Player' })).toHaveTextContent('1:40 / 1:00:00')
+    expect(document.documentElement.dataset.picture).toBe('banner')
+    press('ArrowRight')
+    expect(twitch.engine.control).toHaveBeenCalledWith('seek', expect.closeTo(130.3, 0))
+    press('Enter')
+    expect(twitch.engine.control).toHaveBeenCalledWith('pause', undefined)
+  })
+
+  it('opens the guide with OK on a live Twitch channel', async () => {
+    await open()
+    send(LISTS)
+    send(watch(TWITCH('vio')))
+    embedPlays(twitch, 10)
+    press('Enter')
+    expect(guide()).toBeInTheDocument()
   })
 })

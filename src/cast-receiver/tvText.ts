@@ -1,4 +1,4 @@
-import type { TvState } from '../lib/cast/messages'
+import type { ChannelKind, TvState } from '../lib/cast/messages'
 import type { EngineReport } from '../lib/cast/tuner'
 
 /** What the debug line is made from. It has no address in it, so the line cannot show one. */
@@ -9,7 +9,7 @@ export interface DebugInput {
   /** How long the start took, once the picture moved; null before. */
   startedInMs: number | null
   report: EngineReport
-  kind: 'hls' | 'dash'
+  kind: ChannelKind
   live: boolean
   /** The channel's place in what Up and Down go through, counting from 1. */
   place: { at: number; of: number } | null
@@ -98,4 +98,19 @@ export function clockParts(date: Date, locale?: string, timeZone?: string): Cloc
     separator: between.map((part) => part.value).join(''),
     minute: parts[minuteAt]?.value ?? '',
   }
+}
+
+/** The picture's quality for PRISM's panel: '1080p60', '720p', or null when the player gives no height. */
+export function qualityLabel(report: EngineReport): string | null {
+  if (!real(report.height) || report.height === 0) return null
+  return `${report.height}p${real(report.fps) && report.fps >= 45 ? '60' : ''}`
+}
+
+/** A position or a length: m:ss under an hour, h:mm:ss from one. */
+export function clockTime(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds))
+  const two = (n: number) => String(n).padStart(2, '0')
+  const h = Math.floor(whole / 3600)
+  const m = Math.floor(whole / 60) % 60
+  return h > 0 ? `${h}:${two(m)}:${two(whole % 60)}` : `${m}:${two(whole % 60)}`
 }

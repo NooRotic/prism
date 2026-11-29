@@ -38,10 +38,19 @@ export default function TvGuide({ groups, at, playingId }: TvGuideProps) {
         {group.entries.slice(first, first + ROWS).map((entry, index) => {
           const selected = first + index === at.row
           const playing = entry.id === playingId
+          const { kind } = entry.channel
+          const platform = kind === 'twitch' || kind === 'twitch-vod' ? ' tv-row-twitch' : kind === 'youtube' ? ' tv-row-youtube' : ''
           return (
-            <li key={entry.id} role="option" aria-selected={selected} aria-current={playing ? 'true' : undefined} className="tv-row">
-              <ChannelPicture stream={entry.stream ?? { id: entry.id, name: entry.name, logo: null }} size={tvPixels(44)} />
-              <span className="tv-row-name">{entry.name}</span>
+            <li key={entry.id} role="option" aria-selected={selected} aria-current={playing ? 'true' : undefined} className={`tv-row${platform}`}>
+              {entry.stream === null && entry.logo !== null ? (
+                <img src={entry.logo} alt="" width={tvPixels(44)} height={tvPixels(44)} className="tv-row-logo" />
+              ) : (
+                <ChannelPicture stream={entry.stream ?? { id: entry.id, name: entry.name, logo: null }} size={tvPixels(44)} />
+              )}
+              <span className="tv-row-name">
+                {entry.name}
+                {entry.detail && <span className="tv-row-detail">{entry.detail}</span>}
+              </span>
               <CountryFlag code={entry.stream?.country ?? null} size={tvPixels(32)} />
               {playing && (
                 <span aria-hidden="true" className="tv-row-playing">

@@ -1,8 +1,10 @@
 import './tv.css'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { CAST_NAMESPACE, parseContext, type ContextMessage, type NowMessage } from '../lib/cast/messages'
+import { CAST_NAMESPACE, parseToTv, TV_KINDS, type CapsMessage, type NowMessage, type ToTv } from '../lib/cast/messages'
 import { createCastEngine } from './castEngine'
+import { createTwitchEngine } from './twitchEngine'
+import { createYoutubeEngine } from './youtubeEngine'
 import NotOnDevice from './NotOnDevice'
 import { quietCast } from './quietCast'
 import TvApp, { type TvAppProps } from './TvApp'
@@ -31,16 +33,22 @@ function notOnDevice(): void {
   createRoot(document.getElementById('root') as HTMLElement).render(<NotOnDevice failed={onDevice} />)
 }
 
+/** The box TvApp sizes for squeeze-back: the Twitch and YouTube players are built inside it. */
+const pictureBox = (): HTMLElement => document.querySelector<HTMLElement>('.tv-picture') ?? document.body
+
 function startOnTv(): void {
   const { framework } = cast
   const context = framework.CastReceiverContext.getInstance()
   let last: NowMessage | null = null
   let ready = false
-  const contextListeners = new Set<(message: ContextMessage) => void>()
+  const messageListeners = new Set<(message: ToTv) => void>()
+  /** What this TV plays, told to every computer before what is on: a computer that never hears it is talking to a phase 1 TV. */
+  const caps: CapsMessage = { v: 1, type: 'caps', tv: 2, kinds: TV_KINDS }
 
-  const tell = (senderId?: string) => {
+  const tell = (senderId?: string, withCaps = false) => {
     if (!ready || last === null) return
     try {
+      if (withCaps) context.sendCustomMessage(CAST_NAMESPACE, senderId, caps)
       context.sendCustomMessage(CAST_NAMESPACE, senderId, last)
     } catch {
       /* nobody is connected */
@@ -48,16 +56,20 @@ function startOnTv(): void {
   }
 
   draw({
-    engine: createCastEngine(context.getPlayerManager()),
+    engines: {
+      stream: createCastEngine(context.getPlayerManager()),
+      twitch: createTwitchEngine(pictureBox, window.location.hostname),
+      youtube: createYoutubeEngine(pictureBox, window.location.origin),
+    },
     sendNow: (message) => {
       last = message
       tell()
     },
     leave: () => context.stop(),
-    onContext: (listener) => {
-      contextListeners.add(listener)
+    onMessage: (listener) => {
+      messageListeners.add(listener)
       return () => {
-        contextListeners.delete(listener)
+        messageListeners.delete(listener)
       }
     },
   })
@@ -65,15 +77,15 @@ function startOnTv(): void {
 
   context.addEventListener(framework.system.EventType.READY, () => {
     ready = true
-    tell()
+    tell(undefined, true)
   })
   context.addEventListener(framework.system.EventType.SENDER_CONNECTED, (event) => {
-    tell(event.senderId)
-    setTimeout(() => tell(event.senderId), TELL_AGAIN_MS)
+    tell(event.senderId, true)
+    setTimeout(() => tell(event.senderId, true), TELL_AGAIN_MS)
   })
   context.addCustomMessageListener(CAST_NAMESPACE, (event) => {
-    const message = parseContext(event.data)
-    if (message) for (const listener of [...contextListeners]) listener(message)
+    const message = parseToTv(event.data)
+    if (message) for (const listener of [...messageListeners]) listener(message)
   })
 
   const options = new framework.CastReceiverOptions()

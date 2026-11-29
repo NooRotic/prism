@@ -1,8 +1,8 @@
 // The TV page without a TV, on the dev server only (`/cast/tv/index.html?dev`): a pretend player whose clock simply runs. Channels
 // whose name has a digit fail at once, so every screen can be seen. Never part of the built page.
-import type { CastLoadData, CastStream } from '../lib/cast/messages'
+import type { CastLoadData, CastStream, ToTv } from '../lib/cast/messages'
 import { fromEntry } from '../lib/cast/messages'
-import type { CastEngine } from '../lib/cast/tuner'
+import type { CastEngine, PlayEngine } from '../lib/cast/tuner'
 import { loadStreamSnapshot } from '../lib/streamsApi'
 import type { TvAppProps } from './TvApp'
 
@@ -38,5 +38,16 @@ export async function devProps(): Promise<TvAppProps> {
     begin()
     senderLoad?.(fromEntry(streams[0]), { v: 1, id: streams[0].id, kind: streams[0].kind, live: true, favorites: streams.slice(0, 12).map((s) => s.id), group: null })
   }, 3000)
-  return { engine, sendNow: (message) => console.info('now', message), leave: () => console.info('leave'), onContext: () => () => {} }
+  // Twitch and YouTube stand in with the same pretend clock; their kind shows in the debug line.
+  const pretend = (name: string): PlayEngine => ({ ...engine, report: () => ({ ...engine.report(), engine: `stand-in ${name}` }) })
+  return {
+    engines: { stream: engine, twitch: pretend('twitch'), youtube: pretend('youtube') },
+    sendNow: (message) => console.info('now', message),
+    leave: () => console.info('leave'),
+    // In the dev tools: window.prismTvSend({ v: 1, type: 'watch', channel: { kind: 'twitch', login: 'vio', name: 'vio', logo: null } })
+    onMessage: (listener) => {
+      ;(window as unknown as { prismTvSend?: (message: ToTv) => void }).prismTvSend = listener
+      return () => {}
+    },
+  }
 }
