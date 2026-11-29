@@ -222,6 +222,19 @@ paused or moved from the couch): "Player bar on OK".
   **Down** closes the bar and opens the guide; **Up** and **Back** close it. It closes by itself after 6 s with no key.
 - It works through the same `control` message the cast view sends (`play`, `pause`, `seek`).
 
+**Owner** (2026-11-29): "update sender view when ok pressed, if vod has metadata like youtube markers can we use?"
+
+- **The sender mirrors the bar.** `now` also says what is open on the TV (`ui`: `'guide' | 'bar' | 'card' | null`); while
+  the bar is open the TV sends `now` every second with the position, and while a VOD or video plays, every 10 s. The
+  sender's panel shows the same position, progress line and chapter, and says when the bar is open on the TV.
+- **Chapters (YouTube).** A YouTube video's chapters are the timestamps in its description, read as YouTube reads them (a
+  list that starts at 0:00, at least three, in order, each at least 10 s long). The sender sends them with `watch` as
+  `markers: Array<{ at, title }>` (at most 100, titles at most 100 characters); the bar shows a tick for each and the
+  current chapter's name. Left / Right stay 10 s / 30 s; jumping to a chapter is the cast view's (a chapter list, piece 2).
+- **Twitch VODs have none to use.** Twitch's public API gives no chapters for other people's VODs (its own chapter list
+  comes from its private API, which PRISM does not use). The muted parts of a VOD (`muted_segments` in Helix `/videos`)
+  could be marked on the progress line later (piece 3, with the VOD column).
+
 ### Idle
 
 Cast closes an app after a while with no Cast media playing, and Twitch and YouTube are not Cast media, so the TV sets

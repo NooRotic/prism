@@ -715,3 +715,41 @@ it('replaces the page\'s player with the panel once sent, and brings it back on 
 - [ ] **Step 2:** With the owner's go: `node tools/deploy-cast.mjs --staging --go`; `curl` `/staging/tv/` and check it is the new build.
 - [ ] **Step 3: Owner runs the checklist on the Gen 5** through the staging app, the lab's sender and PRISM's pages (spec "Testing"): Twitch from a Twitch page, flip through follows, the guide beside a playing Twitch picture, an offline follow, a VOD from an offline channel page, a YouTube video and one that refuses embedding, the guide's Twitch Live → a starred stream, keys and controls from the lab sender, close the laptop and keep flipping, the idle close (10 minutes), Stop casting back to the page. Results go into the spec's Review section.
 - [ ] **Step 4:** On a pass, with the owner's go: `node tools/deploy-cast.mjs --go` (production `/tv/`), and the site's PR (site first, then the TV: spec "Deploy order"). Push and the PR only on the owner's word; PR description ends with the Claude Code line.
+
+---
+
+### Task 17: The bar on the sender, and YouTube chapters (owner, after Task 3)
+
+Spec: "The player bar", second **Owner** line. Runs after Task 14 (it extends Tasks 3, 10, 12 and 14's pieces).
+
+**Files:**
+- Create: `src/lib/cast/chapters.ts`
+- Modify: `src/lib/cast/messages.ts` (`EmbedChannel` youtube / twitch-vod gain `markers?: Marker[]`; `NowMessage` gains `ui: 'guide' | 'bar' | 'card' | null`), `src/cast-receiver/TvApp.tsx`, `src/cast-receiver/TvPlayerBar.tsx`, `src/lib/cast/castSender.ts`, `src/components/cast/CastPanel.tsx`, `src/pages/YoutubePlayerPage.tsx`
+- Test: `src/lib/cast/__tests__/chapters.test.ts`, `src/lib/cast/__tests__/messages.test.ts`, `src/cast-receiver/__tests__/TvApp.test.tsx`, `src/components/cast/__tests__/CastPanel.test.tsx`
+
+**Interfaces:**
+- Produces: `export interface Marker { at: number; title: string }`; `export function parseChapters(description: string): Marker[]` (YouTube's rule: lines with a leading `h:mm:ss` / `m:ss` time, the first at 0:00, at least three, strictly rising, each at least 10 s; otherwise `[]`; at most 100; titles trimmed to 100 characters); `export function chapterAt(markers: Marker[], at: number): Marker | null`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it('reads chapters as YouTube does', () => {
+  expect(parseChapters('Intro\n0:00 Start\n1:30 Part one\n12:05 Part two\n1:02:10 End')).toEqual([{ at: 0, title: 'Start' }, { at: 90, title: 'Part one' }, { at: 725, title: 'Part two' }, { at: 3730, title: 'End' }])
+  expect(parseChapters('0:30 a\n1:00 b\n2:00 c')).toEqual([])          // must start at 0:00
+  expect(parseChapters('0:00 a\n1:00 b')).toEqual([])                  // fewer than three
+  expect(parseChapters('0:00 a\n0:05 b\n1:00 c')).toEqual([])          // a chapter under 10 s
+})
+it('keeps markers on a YouTube watch and caps them', () => { /* parseChannel with 150 markers → 100; a marker with a negative at is dropped; titles over 100 cut */ })
+it('reads what is open on the TV, and a phase 1 TV as nothing', () => { expect(parseNow({ ...NOW, ui: 'bar' })?.ui).toBe('bar'); expect(parseNow(NOW)?.ui).toBeNull() })
+// TvApp.test.tsx, fake timers
+it('tells PRISM the bar is open and the position every second while it is', () => { /* VOD playing at 100 s; Enter → a now with ui 'bar', at 100; advance 1 s → another now with at 101 */ })
+it('tells the position every 10 s while a VOD plays and nothing is open', () => { /* 10 s → one more now */ })
+it('shows a tick per chapter and the current chapter\'s name in the bar', () => { /* watch YT with markers [0 Start, 90 Part one, 725 Part two], at 100 → bar text has 'Part one', 3 ticks */ })
+// CastPanel.test.tsx
+it('shows the TV\'s position, progress and chapter for a VOD or video, and says when the bar is open on the TV', () => { /* now { kind: 'youtube', at: 100, duration: 3600, ui: 'bar' } with the channel's markers known → '1:40 / 1:00:00', 'Part one', 'Player bar open on the TV' */ })
+```
+
+- [ ] **Step 2: Run to see them fail.**
+- [ ] **Step 3: Implement.** The TV keeps the channel's markers and shows ticks at `marker.at / duration` on the bar's progress line plus `chapterAt(...)?.title`. `now.ui` follows what is open; the re-sends are a 1 s timer while the bar is open and a 10 s timer while a VOD or video plays (both stop otherwise). The YouTube page's "Put this on the TV" adds `markers: parseChapters(description)` when there are any. `CastPanel` keeps the markers of the channel it sent (the TV does not send them back) and shows `chapterAt(markers, now.at)`.
+- [ ] **Step 4: Run to see them pass.**
+- [ ] **Step 5: Commit:** `git commit -m "feat(cast): the sender mirrors the TV's player bar, and YouTube chapters show on both"`
