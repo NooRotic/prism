@@ -1,14 +1,14 @@
-import type { StreamEntry } from '../../streamsApi'
+import { fromStreamEntry } from '../entries'
 import type { GuideGroup } from '../surf'
 import { CARD_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEffect, type RemoteEvent, type RemoteState } from '../remote'
 
-const entry = (id: string): StreamEntry => ({ id, name: id.toUpperCase(), groups: [0], country: null, logo: null, kind: 'hls', pinned: false, state: 'working', url: `https://h.test/${id}.m3u8` })
+const entry = (id: string) => fromStreamEntry({ id, name: id.toUpperCase(), groups: [0], country: null, logo: null, kind: 'hls', pinned: false, state: 'working', url: `https://h.test/${id}.m3u8` })
 const [A, B, C, N] = ['a', 'b', 'c', 'n'].map(entry)
 const GROUPS: GuideGroup[] = [
-  { key: 'favorites', label: 'Favorites', streams: [A, B] },
-  { key: 'all', label: 'All', streams: [A, B, C] },
+  { key: 'favorites', label: 'Favorites', entries: [A, B] },
+  { key: 'all', label: 'All', entries: [A, B, C] },
 ]
-const ALL_ONLY: GuideGroup[] = [{ key: 'all', label: 'All', streams: [A, B, C] }]
+const ALL_ONLY: GuideGroup[] = [{ key: 'all', label: 'All', entries: [A, B, C] }]
 const CTX: RemoteContext = { surf: [A, B, C], groups: GROUPS, playingId: 'b', retry: false, onAir: true }
 
 /** A remote in someone's hand: keeps the state, collects the effects. */
@@ -220,14 +220,14 @@ describe('a list that changes under an open guide', () => {
   it('keeps the highlighted channel when a row appears above it', () => {
     const r = hand({ ...CTX, groups: ALL_ONLY, playingId: 'c' })
     r.press('Enter', 0)
-    r.press('Enter', 1000, { ...CTX, groups: [{ key: 'all', label: 'All', streams: [N, A, B, C] }], playingId: 'x' })
+    r.press('Enter', 1000, { ...CTX, groups: [{ key: 'all', label: 'All', entries: [N, A, B, C] }], playingId: 'x' })
     expect(r.of('tune')).toEqual([{ type: 'tune', entry: C }])
   })
 
   it('never points outside a list that shrank', () => {
     const r = hand({ ...CTX, playingId: 'c' })
     r.press('Enter', 0)
-    r.press('ArrowDown', 500, { surf: [A], groups: [{ key: 'all', label: 'All', streams: [A] }], playingId: null, retry: false, onAir: false })
+    r.press('ArrowDown', 500, { surf: [A], groups: [{ key: 'all', label: 'All', entries: [A] }], playingId: null, retry: false, onAir: false })
     expect(r.at).toEqual({ group: 0, row: 0 })
     r.tick(600, { surf: [], groups: [], playingId: null, retry: false, onAir: false })
     expect(r.state.guide).toBeNull()
@@ -468,4 +468,72 @@ it.each(['MediaPlayPause', 'a', 'ColorF0Red', 'AudioVolumeUp'])('leaves %s alone
   const result = r.press(key, 1000)
   expect(result.claimed).toBe(false)
   expect(r.state).toEqual(before)
+})
+
+describe('presses from the computer', () => {
+  it('counts two presses as two steps, however close together', () => {
+    let r = remote(REMOTE_START, { type: 'press', key: 'ArrowDown' }, 1000, CTX)
+    r = remote(r.state, { type: 'press', key: 'ArrowDown' }, 1050, CTX)
+    expect(r.effects).toContainEqual({ type: 'preview', entry: A })   // b → c → a, the second press previews the second step
+    expect(r.state.pending?.entry.id).toBe('a')
+  })
+
+  it('opens and leaves with presses the way keys do', () => {
+    let r = remote(REMOTE_START, { type: 'press', key: 'Enter' }, 1000, CTX)
+    expect(r.state.guide).not.toBeNull()
+    r = remote(r.state, { type: 'press', key: 'BrowserBack' }, 1050, CTX)
+    expect(r.state.guide).toBeNull()
+  })
+})
+
+describe('the player bar', () => {
+  const VOD_CTX: RemoteContext = { ...CTX, seekable: true, paused: false }
+  const BAR: RemoteState = { ...REMOTE_START, bar: { at: 0 } }
+  const effectsOf = (state: RemoteState, key: string, ctx: RemoteContext = VOD_CTX) => remote(state, { type: 'keydown', key }, 1000, ctx).effects
+
+  it('opens with OK on a recording, and OK opens the guide on a live channel', () => {
+    expect(remote(REMOTE_START, { type: 'keydown', key: 'Enter' }, 1000, VOD_CTX).state).toMatchObject({ bar: { at: 1000 }, guide: null })
+    expect(remote(REMOTE_START, { type: 'keydown', key: 'Enter' }, 1000, CTX).state.guide).not.toBeNull()
+  })
+
+  it('pauses or plays with OK', () => {
+    expect(effectsOf(BAR, 'Enter')).toContainEqual({ type: 'control', action: 'pause' })
+    expect(effectsOf(BAR, 'Enter', { ...VOD_CTX, paused: true })).toContainEqual({ type: 'control', action: 'play' })
+  })
+
+  it('seeks 10 s back with Left and 30 s on with Right', () => {
+    expect(effectsOf(BAR, 'ArrowLeft')).toContainEqual({ type: 'seekBy', seconds: -10 })
+    expect(effectsOf(BAR, 'ArrowRight')).toContainEqual({ type: 'seekBy', seconds: 30 })
+  })
+
+  it('opens the guide with Down, and closes with Up or Back', () => {
+    expect(remote(BAR, { type: 'keydown', key: 'ArrowDown' }, 1000, VOD_CTX).state).toMatchObject({ bar: null, guide: expect.anything() })
+    expect(remote(BAR, { type: 'keydown', key: 'ArrowUp' }, 1000, VOD_CTX).state).toMatchObject({ bar: null, pending: null })
+    expect(remote(BAR, { type: 'keydown', key: 'BrowserBack' }, 1000, VOD_CTX).state).toMatchObject({ bar: null, backArmedAt: null })
+  })
+
+  it('seeks once per 250 ms while Right is held', () => {
+    const r = hand(VOD_CTX)
+    r.press('Enter', 0)
+    r.hold('ArrowRight', 1000, 1000)
+    expect(r.of('seekBy').length).toBeGreaterThanOrEqual(3)
+    expect(r.of('seekBy').length).toBeLessThanOrEqual(5)
+  })
+
+  it('closes by itself 6 s after its last key', () => {
+    const r = hand(VOD_CTX)
+    r.press('Enter', 0)
+    r.press('ArrowRight', 2000)
+    r.tick(7999)
+    expect(r.state.bar).not.toBeNull()
+    r.tick(8000)
+    expect(r.state.bar).toBeNull()
+  })
+
+  it('goes away when what plays can no longer be sought', () => {
+    const r = hand(VOD_CTX)
+    r.press('Enter', 0)
+    r.tick(100, CTX)
+    expect(r.state.bar).toBeNull()
+  })
 })

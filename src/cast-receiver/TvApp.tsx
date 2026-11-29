@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { PrismMark } from '../components/brand/PrismMark'
 import { fromEntry, type CastStream, type ContextMessage, type NowMessage, type TvState } from '../lib/cast/messages'
 import { BACK_AGAIN_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEvent, type RemoteState } from '../lib/cast/remote'
-import { guideGroups, surfList } from '../lib/cast/surf'
+import { guideGroups, NO_LISTS, surfFor } from '../lib/cast/surf'
 import { createTuner, type CastEngine, type EngineReport } from '../lib/cast/tuner'
 import TvBanner from './TvBanner'
 import TvClock from './TvClock'
@@ -53,8 +53,8 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
 
   const context = useMemo<RemoteContext>(
     () => ({
-      surf: surfList(list, favorites, group),
-      groups: guideGroups(list, favorites),
+      surf: surfFor(view.stream, list, favorites, group, NO_LISTS).entries,
+      groups: guideGroups(list, favorites, NO_LISTS),
       playingId: view.stream?.id ?? null,
       retry: view.state === 'failed' || view.state === 'ended',
       onAir: view.stream !== null,
@@ -85,7 +85,8 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       // A new press takes a notice away; a key that is only being held does not.
       if (event.type === 'keydown' && result.claimed && !result.state.lastKey?.repeating) setNotice(null)
       for (const effect of result.effects) {
-        if (effect.type === 'tune') tuner.tune(fromEntry(effect.entry))
+        // Until the tuner plays every kind (Task 5), only stream rows are tuned; with no lists sent, every row is one.
+        if (effect.type === 'tune' && effect.entry.stream) tuner.tune(fromEntry(effect.entry.stream))
         else if (effect.type === 'refreshList') refreshIfOld()
         else if (effect.type === 'noList') say('The channel list is not available right now', NO_LIST_MS)
         else if (effect.type === 'backHint') say('Press Back again to leave', BACK_AGAIN_MS)
