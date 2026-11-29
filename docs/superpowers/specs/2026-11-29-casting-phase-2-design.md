@@ -28,6 +28,10 @@ picked **squeeze-back** (option A of three) for how the picture makes room.
 
 **Owner:** one tuner with more players (approach 1 of two), so one guide and one remote cover every kind of channel.
 
+**Owner:** "Twitch's own Casting app does not really support chat. We can within the current channel tuning, have a
+chat-view+input. keeping the cast view uncovered". The writer reads this as: the cast view shows the chat of whatever the
+TV is on, with its input, in its own column, never over the remote panel or the columns, and never on the TV.
+
 Success: from the couch, Up / Down flip through the Twitch channels you follow that are live, the guide opens beside the
 playing picture without pausing it, and from the laptop or phone the cast view puts any live follow, YouTube video, VOD
 or stream on the TV in one click.
@@ -42,10 +46,12 @@ or stream on the TV in one click.
 4. A cast view, `/cast-view`: a panel that mirrors the TV and works as a remote, and columns of things to put on the TV.
    The TV's own remote and the panel's buttons do the same things.
 5. Twitch and YouTube pages can put their channel or video on the TV ("coming soon" goes away).
+6. The cast view shows the chat of the channel on the TV, with its input, beside everything else and following the TV's
+   flips.
 
 ## Non-goals (phase 2)
 
-Kick. Twitch chat or YouTube comments on the TV. Signing in on the TV, or the TV calling Twitch's or YouTube's data APIs.
+Kick. Chat or YouTube comments on the TV (chat is in the cast view instead, goal 6). Signing in on the TV, or the TV calling Twitch's or YouTube's data APIs.
 Search on the TV. Clips. Seeking with the TV's remote (seeking is in the cast view, piece 3). Media status on phones and
 Google Home for Twitch and YouTube (they are not Cast media; PRISM's own sender shows them). Publishing the Cast app. The TV
 page in a TV's own browser. A list of Twitch channels kept by the history server (option 2, not picked).
@@ -212,19 +218,19 @@ A playing picture never times out. This replaces phase 1's "Cast closes the idle
 ### Layout (Owner: C)
 
 ```
-┌────────────────────┬───────────────┬───────────────┬───────────────┬───────────────┬───────────────┐
-│ ON THE TV · Living │ Twitch Live   │ Twitch VODs   │ YouTube       │ YouTube Live  │ Streams       │
-│ [picture]          │ your follows  │ of a channel  │ Catch up      │ subscriptions │ ★ first       │
-│ audrareins         │ ▣ audrareins ◂│ ▣ last night  │ ▣ new upload  │ ▣ ● live      │ ▣ ★ News      │
-│ ● playing 1080p60  │ ▣ denims      │ ▣ duos        │ ▣ watch later │               │ ▣ Big Buck    │
-│ ▲▼: Twitch Live (3)│ ▣ vio         │               │               │               │               │
-│      ▲             │               │               │               │               │               │
-│   ◀  OK  ▶         │               │               │               │               │               │
-│      ▼             │               │               │               │               │               │
-│ Back Guide ⏯ 🔇 🔉🔊│               │               │               │               │               │
-│ ━━━━○━━━━ (VOD)    │               │               │               │               │               │
-│ Stop casting       │               │               │               │               │               │
-└────────────────────┴───────────────┴───────────────┴───────────────┴───────────────┴───────────────┘
+┌────────────────────┬────────────────────────────────────────────────────────┬────────────────────┐
+│ ON THE TV · Living │ Twitch Live │ Twitch VODs │ YouTube    │ YT Live │ Str… │ Chat · audrareins  │
+│ [picture]          │ your follows│ of a channel│ Catch up   │ subs    │ ★    │ ⧉ pop out   ✕ hide │
+│ audrareins         │ ▣ audrareins│ ▣ last night│ ▣ upload   │ ▣ ● live│ ▣ ★  │ viewer1: hi        │
+│ ● playing 1080p60  │ ▣ denims    │ ▣ duos      │ ▣ later    │         │ ▣    │ viewer2: lol       │
+│ ▲▼: Twitch Live (3)│ ▣ vio       │             │            │         │      │ …                  │
+│      ▲             │             │             │            │         │      │                    │
+│   ◀  OK  ▶         │       (the columns scroll sideways when the chat is open)   │                    │
+│      ▼             │             │             │            │         │      │                    │
+│ Back Guide ⏯ 🔇 🔉🔊│             │             │            │         │      │                    │
+│ ━━━━○━━━━ (VOD)    │             │             │            │         │      │ [ Send a message ] │
+│ Stop casting       │             │             │            │         │      │                    │
+└────────────────────┴────────────────────────────────────────────────────────┴────────────────────┘
 ```
 
 - **The panel** shows what the TV says (`now`): the kind, the name, the state in words (phase 1's `WORDS`), the reason of
@@ -247,6 +253,20 @@ A playing picture never times out. This replaces phase 1's "Cast closes the idle
   become tabs (real ARIA tabs; the app has none yet).
 - The page sits inside the app layout (it needs the sign-in, the header and the cast session), as a lazy chunk like
   `admin/*`, with the rail's gutter, and without the header's paste box.
+
+### Chat (Owner: goal 6)
+
+- **It follows the TV.** The chat is the one for what `now` says the TV is on: a Twitch live channel gets Twitch's chat
+  embed for that login (the same chat PRISM's Twitch page uses; typing works when the browser is signed in to Twitch); a
+  live YouTube video gets YouTube's live chat embed (as `YoutubeChatEmbed`; posting from PRISM works, PR #125). A VOD, a
+  YouTube video that is not live, or an HLS / DASH stream: "No chat for this channel."
+- **A flip with the remote switches the chat** once the TV reports the new channel; held flips switch only where they
+  stop (the TV only tunes there), so the chat does not reload for every name passed.
+- **Its own column at the right edge**, the full height of the page: it never covers the remote panel or the columns; with
+  the chat open the columns area narrows and scrolls sideways. A button hides it (remembered in this browser), and one
+  opens PRISM's existing chat pop-out window for the channel instead.
+- **On a phone** the chat is one of the tabs.
+- **Never on the TV.** Nothing about chat is sent to the TV.
 
 ### Keeping the TV supplied
 
@@ -315,7 +335,8 @@ Each piece gets its own plan and PR.
    the Twitch and YouTube pages, and sending lists while casting. The lab's sender is the stand-in for the cast view until
    piece 2.
 2. **The cast view.** The header Cast button and the script-loading rule, `/cast-view` with the panel and the Twitch
-   Live, YouTube (Catch up) and Streams columns, the phone tabs, arriving and leaving, counting.
+   Live, YouTube (Catch up) and Streams columns, the chat column following the TV, the phone tabs, arriving and leaving,
+   counting.
 3. **The rest.** Twitch VODs and YouTube Live columns, seeking, a squeeze-back animation if the lab finds one smooth, and
    whatever the device checklist turns up.
 
@@ -326,14 +347,14 @@ Each piece gets its own plan and PR.
   channel change, offline, refused, blocked), the idle close, `key` messages through the remote reducer, starred-first
   order.
 - The cast view with React Testing Library and the existing `CastContext` harness; `fakeCast.ts` gains volume, mute and
-  the namespace messages.
+  the namespace messages. The chat column switches with `now` (Twitch, live YouTube, none) and not during held flips.
 - Existing phase 1 tests keep passing.
 - The cast lab gains a test for resizing a playing Twitch picture (sizes snapped and animated, the picture's frames and
   the keys' waits measured), and is the device check for piece 1, step 1.
 - On the Gen 5, by the owner, from a written checklist: Twitch from the cast view, flip through follows, the guide beside a
   playing Twitch picture, an offline follow, a VOD, a YouTube video and one that refuses embedding, Up from Twitch to a
-  starred stream, volume and mute from the panel, the remote panel's keys, close the laptop and keep flipping, the idle
-  close, Stop casting back to the page.
+  starred stream, volume and mute from the panel, the remote panel's keys, the chat following a flip and a message sent
+  from it, close the laptop and keep flipping, the idle close, Stop casting back to the page.
 
 ## Left to the builder
 
@@ -362,3 +383,5 @@ whether the HLS page's "follow the TV" and "return on Stop" logic moves into a h
 12. Each click on the panel is one press; held keys stay the real remote's.
 13. Counting: one `Cast` / `picked` event named by kind, nothing else.
 14. Twitch and YouTube pages keep playing locally while casting until "Put this on the TV" is pressed.
+15. The chat is a column at the right edge of the cast view (hideable, with a pop-out), switches when the TV reports a new
+    channel, and is a tab on a phone. VODs, non-live YouTube and streams show no chat.
