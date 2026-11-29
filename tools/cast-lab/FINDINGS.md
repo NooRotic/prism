@@ -69,6 +69,32 @@ it would likely stop the new channel starting.
 
 So a player is only "blocked" once that has lasted several seconds.
 
+## 8. PRISM's page (test 8, Gen 5, 2026-11-29, four runs)
+
+The player inside a full-screen layer at z-index 2147483647 (as PRISM's `.tv`), as its first child, with `touch-controls`
+faded (`opacity: 0`), as phase 2 builds it.
+
+- **It plays.** The frame counts as uncovered within 252 ms; `VIDEO_PLAY` at 6.5 to 10.7 s; 1080p60. Every key arrives.
+  (The lab's "on top of it" line says `touch-controls` here: `elementFromPoint` skips layers with `pointer-events: none`.
+  The uncovered check is the real one.)
+- **Resizing does not stop it.** Full screen, banner size (82 %), guide size (58 %) and back, held 10 s each, snapped and
+  then animated (`transition: .3s` on left, top, width, height): never paused, 59 to 61 fps, the clock moving about 10 s
+  in every 10 s, skipped frames rising at the same rate as at full size. The picture stays 1920x1080 at every size
+  (the display box was 960x540, 787x443 and 557x313): Twitch does not drop quality when it shrinks.
+- **No ad showed** in about 15 minutes of Twitch over the runs (the clock never stood still while playing), so there is
+  no ad signal to use yet.
+- **The remote's play / pause key never reached the page** (no `MediaPlayPause`, `MediaPlay` or `MediaPause` in four runs).
+  Play / pause for Twitch and YouTube is the cast view's button.
+- **`setVideo('v<id>', 60)` plays the VOD** (`getVideo()` returns the id, 1280x720 60 fps). The start position was not
+  kept: playback began near 0 in one run and elsewhere in another, so seek after the VOD starts. The bare id form was
+  tried while the same VOD was already on and proves nothing. (The lab's "plays" verdict wanted the clock past 60 s and
+  read false; the clock was moving.)
+- **Right after a channel change Twitch's stats are briefly nonsense** (negative fps, 0x0): do not read fps for a second
+  or two after a switch.
+- **No mature channel was tried.**
+- A YouTube live video played under Cast's layer (ready 1.6 s, playing 4 s, 720p) for 15 minutes until its stream ended
+  (`ended`).
+
 ## Rules for PRISM's TV page
 
 1. Stack an embed above `touch-controls`; never hide the layer.
