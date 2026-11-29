@@ -423,3 +423,40 @@ ul {
 .font-semibold {
   font-weight: 600;
 }
+
+/* Squeeze-back. squeeze.ts holds the numbers and TvApp sets them on the picture box and the slots; Cast's own player is
+   outside React, so it takes the same boxes from the page's data-picture (keep these in step with BOXES). Boxes are moved
+   by left / top / width / height, never by a transform, opacity or filter: those count as covered for Twitch. */
+.tv-picture {
+  position: absolute;
+}
+.tv-slot {
+  position: absolute;
+}
+.tv .tv-slot > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  margin: 0;
+}
+html[data-picture='banner'] cast-media-player {
+  left: 9%;
+  top: 2%;
+  right: auto;
+  bottom: auto;
+  width: 82%;
+  height: 82%;
+}
+html[data-picture='guide'] cast-media-player {
+  left: 37%;
+  top: 5%;
+  right: auto;
+  bottom: auto;
+  width: 58%;
+  height: 58%;
+}

@@ -596,3 +596,32 @@ it('never shows an address', async () => {
   expect(container.innerHTML).not.toContain('secret-host')
   expect(JSON.stringify(sent)).not.toContain('secret-host')
 })
+
+describe('squeeze-back', () => {
+  it('puts the picture box first inside the layer, full size while nothing is shown', async () => {
+    const { container } = await playing()
+    const layer = container.querySelector('.tv') as HTMLElement
+    expect(layer.firstElementChild).toHaveClass('tv-picture')
+    plays(5000)
+    expect(document.documentElement.dataset.picture).toBe('full')
+  })
+
+  it('shrinks the picture, Cast\'s player too, and sets the guide beside it when the guide opens', async () => {
+    const { container } = await playing()
+    plays(5000)
+    press('Enter')
+    expect(document.documentElement.dataset.picture).toBe('guide')
+    const picture = container.querySelector('.tv-picture') as HTMLElement
+    expect(picture.style).toMatchObject({ left: '37%', top: '5%', width: '58%', height: '58%' })
+    const slot = (container.querySelector('.tv-guide') as HTMLElement).parentElement as HTMLElement
+    expect(slot).toHaveClass('tv-slot')
+    expect(slot.style).toMatchObject({ left: '5%', top: '13%', width: '29%', height: '82%' })
+  })
+
+  it('keeps the picture full when nothing plays, so a failure message may sit over it', async () => {
+    await playing()
+    act(() => engineError(null))
+    press('Enter')
+    expect(document.documentElement.dataset.picture).toBe('full')
+  })
+})

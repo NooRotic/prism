@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { PrismMark } from '../components/brand/PrismMark'
 import { entryId } from '../lib/cast/entries'
 import { channelId, fromEntry, isEmbed, type CastChannel, type ContextMessage, type NowMessage, type TvState } from '../lib/cast/messages'
@@ -9,6 +9,7 @@ import TvBanner from './TvBanner'
 import TvClock from './TvClock'
 import TvGuide from './TvGuide'
 import TvShareCard from './TvShareCard'
+import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
 import { debugLine } from './tvText'
 import { useChannelList } from './useChannelList'
 import { useQrStyle } from './useQrStyle'
@@ -28,6 +29,16 @@ export interface TvAppProps {
   sendNow(message: NowMessage): void
   leave(): void
   onContext(listener: (message: ContextMessage) => void): () => void
+}
+
+/** A panel in its squeeze-back box, or where its own styles put it when the picture is full. */
+function Slot({ rect, children }: { rect: Rect | undefined; children: ReactNode }) {
+  if (!rect) return <>{children}</>
+  return (
+    <div className="tv-slot" style={boxStyle(rect)}>
+      {children}
+    </div>
+  )
 }
 
 /** Twitch and YouTube are not played here until their players are given (Task 10): a load of one is refused. */
@@ -252,8 +263,19 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
     debugShown.current = showsDebug
   })
 
+  // Squeeze-back: a picture that is on (starting, playing, paused) is never covered; PRISM's panels go beside it.
+  const pictureOn = channel !== null && (state === 'tuning' || state === 'playing' || state === 'buffering' || state === 'paused')
+  const bannerUp = Boolean(named && !guide && !card)
+  const size = pictureSize({ guide: Boolean(guide), card: Boolean(card), banner: bannerUp, notice: notice !== null, bar: false, playing: pictureOn })
+  useLayoutEffect(() => {
+    // Cast's own player is outside this page's React tree: it takes the same box through this attribute (tv.css).
+    document.documentElement.dataset.picture = size
+  }, [size])
+  const slot = (panel: Panel): Rect | undefined => (size === 'full' ? undefined : BOXES[size].panels[panel])
+
   return (
     <div className="tv">
+      <div className="tv-picture" style={boxStyle(BOXES[size].picture)} />
       {stream === null && (
         <div className="tv-start">
           <PrismMark variant="icon" className="tv-start-mark" />
@@ -267,28 +289,44 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
           {debug && <p className="tv-debug">{debug}</p>}
         </div>
       )}
-      {(guide || (named && !card) || card) && <TvClock />}
-      {guide && <TvGuide groups={context.groups} at={guide} playingId={context.playingId} />}
-      {guide && stream && (
-        <TvBanner name={stream.name} entry={entryOf(stream.id)} group={groupOf(stream.id)} state={state} live={stream.live} debug={debug} compact />
+      {(guide || (named && !card) || card) && (
+        <Slot rect={slot('clock')}>
+          <TvClock />
+        </Slot>
       )}
-      {named && !guide && !card && (
-        <TvBanner
-          name={named.name}
-          entry={entryOf(named.id)}
-          group={groupOf(named.id)}
-          state={preview ? null : state}
-          live={preview || !stream ? true : stream.live}
-          debug={preview ? null : debug}
-        />
+      {guide && (
+        <Slot rect={slot('guide')}>
+          <TvGuide groups={context.groups} at={guide} playingId={context.playingId} />
+        </Slot>
+      )}
+      {guide && stream && (
+        <Slot rect={slot('now')}>
+          <TvBanner name={stream.name} entry={entryOf(stream.id)} group={groupOf(stream.id)} state={state} live={stream.live} debug={debug} compact />
+        </Slot>
+      )}
+      {bannerUp && named && (
+        <Slot rect={slot('banner')}>
+          <TvBanner
+            name={named.name}
+            entry={entryOf(named.id)}
+            group={groupOf(named.id)}
+            state={preview ? null : state}
+            live={preview || !stream ? true : stream.live}
+            debug={preview ? null : debug}
+          />
+        </Slot>
       )}
       {card && (
-        <TvShareCard stream={card} entry={entryOf(card.id)} group={groupOf(card.id)} qrStyle={qr.style} notWorking={state === 'failed' || state === 'ended'} />
+        <Slot rect={slot('card')}>
+          <TvShareCard stream={card} entry={entryOf(card.id)} group={groupOf(card.id)} qrStyle={qr.style} notWorking={state === 'failed' || state === 'ended'} />
+        </Slot>
       )}
       {notice && (
-        <p role="status" className="tv-notice">
-          {notice}
-        </p>
+        <Slot rect={slot('notice')}>
+          <p role="status" className="tv-notice">
+            {notice}
+          </p>
+        </Slot>
       )}
     </div>
   )
