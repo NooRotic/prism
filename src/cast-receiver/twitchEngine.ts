@@ -1,5 +1,6 @@
 import type { CastChannel, FailReason } from '../lib/cast/messages'
 import type { EngineReport, EngineSample, PlayEngine } from '../lib/cast/tuner'
+import { keepOutOfTheWay, loadScriptTag } from './embedFrame'
 
 /**
  * The TV's Twitch player: Twitch's Embed SDK, one player for as long as Twitch is on (a new one took 6.5 to 11.2 s to start
@@ -37,27 +38,6 @@ interface TwitchSdk {
 }
 
 type TwitchChannel = Extract<CastChannel, { kind: 'twitch' | 'twitch-vod' }>
-
-function loadScriptTag(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = src
-    script.onload = () => resolve()
-    script.onerror = () => reject(new Error(`could not load ${src}`))
-    document.head.appendChild(script)
-  })
-}
-
-/** The frame never takes the remote's keys, and is never allowed full screen (keys would go into it). */
-function keepOutOfTheWay(frame: HTMLIFrameElement): void {
-  frame.tabIndex = -1
-  frame.removeAttribute('allowfullscreen')
-  const allow = (frame.getAttribute('allow') ?? '')
-    .split(';')
-    .map((part) => part.trim())
-    .filter((part) => part !== '' && !part.startsWith('fullscreen'))
-  frame.setAttribute('allow', allow.join('; '))
-}
 
 const number = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
 
