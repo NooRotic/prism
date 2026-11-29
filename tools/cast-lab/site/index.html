@@ -1,7 +1,8 @@
 <!doctype html>
-<!-- THROWAWAY SPIKE: can a PRISM Cast receiver play the Twitch embed and the YouTube IFrame player, and do the remote's
-     keys still reach the page while one plays? Not product code. On a Cast device (CrKey) it runs as a receiver; in any
-     other browser (the TV's own, a computer) it runs the same tests without Cast, as a control. -->
+<!-- PRISM cast lab, the TV side (tools/cast-lab, README.md there): tests on a real Cast device whether the Twitch embed and
+     the YouTube IFrame player play, whether the remote's keys still reach the page, how fast channels change, and what a
+     banner over the picture does. Not product code and not in any build. On a Cast device (CrKey) it runs as a receiver
+     (app PRISM-Lab, 01B82321); in any other browser it runs the same tests without Cast, as a control. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -230,7 +231,13 @@
         embed.addEventListener(Twitch.Embed.VIDEO_PLAY, function () { if (me.surf) every('VIDEO_PLAY'); else once('VIDEO_PLAY'); tuned(me, 'VIDEO_PLAY') })
         // Some SDK versions pass player events through the embed as well.
         ;['playing', 'pause', 'ended', 'playbackBlocked', 'offline', 'online'].forEach(function (e) {
-          try { embed.addEventListener(e, function () { every('embed ' + e); if (e === 'playing' || e === 'offline') tuned(me, e) }) } catch (x) { /* not supported */ }
+          try {
+            embed.addEventListener(e, function () {
+              every('embed ' + e)
+              if (e === 'online' && me.surf && me.surf.pending) me.surf.pending.online = true
+              if (e === 'playing' || e === 'offline') tuned(me, e)
+            })
+          } catch (x) { /* not supported */ }
         })
       }, function (e) { log('error', e.message) })
     }
@@ -332,6 +339,9 @@
     var s = me.surf
     if (me !== current || !s || !s.pending) return
     var pd = s.pending
+    // A switch goes pause -> online -> play. A play before this switch's online is the channel before it starting late
+    // (Gen 5, 2026-11-29: it was once counted as "denims playing 300 ms after the key"; denims really took 2.1 s).
+    if (via !== 'offline' && !pd.online) { log('info', 'a late start from the channel before ' + pd.to + ': not counted'); return }
     s.pending = null
     var t = performance.now()
     var took = Math.round(t - pd.key) + ' ms after the key, ' + Math.round(t - pd.call) + ' ms after setChannel'
