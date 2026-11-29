@@ -29,8 +29,8 @@ picked **squeeze-back** (option A of three) for how the picture makes room.
 **Owner:** one tuner with more players (approach 1 of two), so one guide and one remote cover every kind of channel.
 
 **Owner:** "Twitch's own Casting app does not really support chat. We can within the current channel tuning, have a
-chat-view+input. keeping the cast view uncovered". The writer reads this as: the cast view shows the chat of whatever the
-TV is on, with its input, in its own column, never over the remote panel or the columns, and never on the TV.
+chat-view+input. keeping the cast view uncovered". **Owner** confirmed the reading: the cast view shows the chat of
+whatever the TV is on, with its input, in its own column, never over the remote panel or the columns, and never on the TV.
 
 Success: from the couch, Up / Down flip through the Twitch channels you follow that are live, the guide opens beside the
 playing picture without pausing it, and from the laptop or phone the cast view puts any live follow, YouTube video, VOD
