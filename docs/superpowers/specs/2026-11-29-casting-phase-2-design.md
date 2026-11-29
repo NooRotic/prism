@@ -55,7 +55,7 @@ or stream on the TV in one click.
 ## Non-goals (phase 2)
 
 Kick. Chat or YouTube comments on the TV (chat is in the cast view instead, goal 6). Signing in on the TV, or the TV calling Twitch's or YouTube's data APIs.
-Search on the TV. Clips. Seeking with the TV's remote (seeking is in the cast view, piece 3). Media status on phones and
+Search on the TV. Clips. Media status on phones and
 Google Home for Twitch and YouTube (they are not Cast media; PRISM's own sender shows them). Publishing the Cast app. The TV
 page in a TV's own browser. A list of Twitch channels kept by the history server (option 2, not picked).
 
@@ -209,6 +209,18 @@ The picture box has three sizes, for every kind of channel (one look; see the wr
   automatic skipping (phase 1's rule for dead streams).
 - Rows show the logo (Twitch from the list; YouTube the video's thumbnail), the name and, for Twitch, the game.
 - The rest of the remote is phase 1's, including held keys, double Back and the share card on Left / Right.
+
+### The player bar (Owner)
+
+**Owner** (2026-11-29, after the lab showed the remote's play / pause key never reaches the page, so a VOD could not be
+paused or moved from the couch): "Player bar on OK".
+
+- On a **Twitch VOD** or a **YouTube video that is not live**, OK with nothing open shows the player bar instead of the
+  guide: the picture takes the banner size (squeeze-back) and the bar below it shows the name, position / length, a
+  progress line and Paused or Playing. Live channels keep phase 1's OK (the guide).
+- In the bar: **OK** pauses or plays; **Left / Right** seek back 10 s / forward 30 s (held, one step every 250 ms);
+  **Down** closes the bar and opens the guide; **Up** and **Back** close it. It closes by itself after 6 s with no key.
+- It works through the same `control` message the cast view sends (`play`, `pause`, `seek`).
 
 ### Idle
 
@@ -410,8 +422,9 @@ whether the HLS page's "follow the TV" and "return on Stop" logic moves into a h
    A rejoin or Chrome's own menu does not move you.
 5. Stop casting in the cast view goes to the TV's channel's page and plays it there; a VOD opens its channel's page
    without resuming.
-6. A VOD or a YouTube video is not seekable from the TV's remote; Left / Right keep opening the share card. Seeking is in
-   the cast view (piece 3).
+6. **Owner changed this** ("Player bar on OK"): a VOD or a YouTube video that is not live is paused and moved from the TV's
+   remote through the player bar (see "The player bar"); the writer's parts are the 10 s / 30 s steps, 250 ms while held,
+   and the 6 s close. Left / Right with nothing open still open the share card.
 7. The Twitch VODs column shows one channel's VODs at a time (the one on the TV, or one picked), not every follow's
    (that would be one Twitch request per follow).
 8. The YouTube column uses the saved Catch up queue, with a Refresh button for a full load.

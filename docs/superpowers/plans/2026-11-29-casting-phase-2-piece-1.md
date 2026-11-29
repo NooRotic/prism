@@ -225,6 +225,7 @@ it('takes keys, controls and watches it knows, and nothing else', () => {
   export function step(list: TvEntry[], currentId: string | null, by: number): TvEntry | null   // same rule, TvEntry
   ```
   In `remote.ts`: `RemoteContext.surf: TvEntry[]`; effects `{ type: 'tune' | 'preview'; entry: TvEntry }`; pending `{ entry: TvEntry; at: number }`; a new event `{ type: 'press'; key: string }`.
+  The player bar (spec "The player bar", added by the owner after Task 1): `RemoteContext` gains `seekable: boolean` (a VOD, or a YouTube video that is not live) and `paused: boolean`; `RemoteState` gains `bar: { at: number } | null`; new effects `{ type: 'control'; action: 'play' | 'pause' }` and `{ type: 'seekBy'; seconds: number }`; `export const BAR_CLOSES_MS = 6_000`, `SEEK_STEP_MS = 250`, `SEEK_BACK_S = 10`, `SEEK_AHEAD_S = 30`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -250,10 +251,27 @@ it('counts two presses from the computer as two steps, however close together', 
   expect(r.effects.filter((e) => e.type === 'preview')).toHaveLength(1)   // the second press previews the second step
   expect(r.state.pending?.entry.id).toBe(CTX.surf[2].id)
 })
+it('opens the player bar with OK on a recording, and the guide on a live channel', () => {
+  expect(remote(REMOTE_START, down('Enter'), 1000, { ...CTX, seekable: true }).state).toMatchObject({ bar: { at: 1000 }, guide: null })
+  expect(remote(REMOTE_START, down('Enter'), 1000, CTX).state.guide).not.toBeNull()
+})
+it('in the bar: OK pauses or plays, Left / Right seek 10 s back and 30 s on, Down opens the guide, Up and Back close it', () => {
+  const bar = { ...REMOTE_START, bar: { at: 0 } }
+  expect(remote(bar, down('Enter'), 1000, { ...CTX, seekable: true, paused: false }).effects).toContainEqual({ type: 'control', action: 'pause' })
+  expect(remote(bar, down('Enter'), 1000, { ...CTX, seekable: true, paused: true }).effects).toContainEqual({ type: 'control', action: 'play' })
+  expect(remote(bar, down('ArrowLeft'), 1000, { ...CTX, seekable: true }).effects).toContainEqual({ type: 'seekBy', seconds: -10 })
+  expect(remote(bar, down('ArrowRight'), 1000, { ...CTX, seekable: true }).effects).toContainEqual({ type: 'seekBy', seconds: 30 })
+  expect(remote(bar, down('ArrowDown'), 1000, { ...CTX, seekable: true }).state).toMatchObject({ bar: null, guide: expect.anything() })
+  expect(remote(bar, down('ArrowUp'), 1000, { ...CTX, seekable: true }).state.bar).toBeNull()
+  expect(remote(bar, down('BrowserBack'), 1000, { ...CTX, seekable: true }).state.bar).toBeNull()
+})
+it('seeks once per 250 ms while Right is held in the bar', () => { /* keydowns every 50 ms for 1 s → 4 or 5 seekBy effects, not 20 */ })
+it('closes the bar after 6 s with no key', () => { /* tick at bar.at + 6000 → bar null */ })
+it('drops the bar when the channel is no longer seekable', () => { /* ctx.seekable false on the next event → bar null */ })
 ```
 
 - [ ] **Step 2: Run to see them fail.**
-- [ ] **Step 3: Implement.** `surfFor`: Twitch kinds → `twitch-live` entries when there are 2 or more; YouTube → `youtube` when 2 or more; otherwise phase 1's rule mapped to `favorites` (name "Favorites"), `group` (the group's name) or `all` (name "All"). Group keys `twitch-live` / `youtube`, labels "Twitch Live" / "YouTube". `press` is a `keydown` that never counts as held: it clears `lastKey` before acting, does not add to `down`, and skips `STEP_MS`. Rename `streams` to `entries` everywhere (`remote.ts`, `TvGuide.tsx`, `TvApp.tsx`); existing tests build entries with `fromStreamEntry`.
+- [ ] **Step 3: Implement.** `surfFor`: Twitch kinds → `twitch-live` entries when there are 2 or more; YouTube → `youtube` when 2 or more; otherwise phase 1's rule mapped to `favorites` (name "Favorites"), `group` (the group's name) or `all` (name "All"). Group keys `twitch-live` / `youtube`, labels "Twitch Live" / "YouTube". `press` is a `keydown` that never counts as held: it clears `lastKey` before acting, does not add to `down`, and skips `STEP_MS`. Rename `streams` to `entries` everywhere (`remote.ts`, `TvGuide.tsx`, `TvApp.tsx`); existing tests build entries with `fromStreamEntry`. The bar: OK with nothing open and `ctx.seekable` opens it; inside it OK, Left / Right, Down, Up, Back act as the tests say; held Left / Right step once per `SEEK_STEP_MS`; any other open thing (guide, card) closes it; `tick` closes it after `BAR_CLOSES_MS` from its last key. `TvApp` passes `seekable: false, paused: false` until Task 10.
 - [ ] **Step 4: Run** `surf`, `remote`, `TvApp` tests and see them pass (the 45 remote cases unchanged in meaning).
 - [ ] **Step 5: Commit:** `git commit -m "feat(cast): Up / Down stay within the playing kind; Twitch Live and YouTube groups; presses from the computer"`
 
@@ -416,7 +434,7 @@ it('is gone after stop', async () => { await engine.load(YT('aqz-KE-bpKQ', 0)); 
   export interface Rect { x: number; y: number; w: number; h: number }   // percent of the screen
   export type Panel = 'guide' | 'card' | 'now' | 'banner' | 'notice'
   export const BOXES: Record<PictureSize, { picture: Rect; panels: Partial<Record<Panel, Rect>> }>
-  export function pictureSize(shown: { guide: boolean; card: boolean; banner: boolean; notice: boolean; playing: boolean }): PictureSize
+  export function pictureSize(shown: { guide: boolean; card: boolean; banner: boolean; notice: boolean; bar: boolean; playing: boolean }): PictureSize   // the player bar is 'banner' size and uses the banner's band
   ```
   The values, from the spec's proportions and phase 1's 5 % safe margin:
 
@@ -524,6 +542,12 @@ it('says a follow is offline and lets Up move on', () => {
   expect(screen.getByRole('alert')).toHaveTextContent('denims is offline. Press Up or Down for another channel.')
   press('ArrowUp'); vi.advanceTimersByTime(700); expect(engines.twitch.load).toHaveBeenLastCalledWith(expect.objectContaining({ login: 'audrareins' }))
 })
+it('shows the player bar on a VOD with OK, and seeks from where the picture is', () => {
+  send(watch(VOD('2231234567', 0))); engines.twitch.playAt(100, 3600)        // sample time 100, report duration 3600
+  press('Enter'); expect(screen.getByRole('status', { name: /player/i })).toHaveTextContent('1:40 / 1:00:00')
+  press('ArrowRight'); expect(engines.twitch.control).toHaveBeenCalledWith('seek', 130)
+  press('Enter'); expect(engines.twitch.control).toHaveBeenCalledWith('pause', undefined)
+})
 it('says a refused video cannot be played on a TV', () => { /* youtube fail('not-embeddable') → "<name> can't be played on a TV. Press Up or Down for another channel." */ })
 it('passes play, pause and seek to the playing engine', () => { send(watch(YT('aqz-KE-bpKQ'))); send({ v: 1, type: 'control', action: 'pause' }); expect(engines.youtube.control).toHaveBeenCalledWith('pause', undefined) })
 it('shows a Twitch row with its game and Twitch\'s colour', () => { /* guide row for twitch:vio has text 'Just Chatting' and class tv-row-twitch */ })
@@ -537,7 +561,7 @@ it('labels quality as 1080p60 from height and fps', () => { expect(qualityLabel(
 
 - [ ] **Step 1b:** `main.tsx` builds `engines = { stream: createCastEngine(manager), twitch: createTwitchEngine(pictureBox, location.hostname), youtube: createYoutubeEngine(pictureBox, location.origin) }` where `pictureBox = () => document.querySelector<HTMLElement>('.tv-picture')!`; the custom-message listener passes every `parseToTv(event.data)` to `onMessage` listeners.
 - [ ] **Step 2: Run to see them fail.**
-- [ ] **Step 3: Implement** in `TvApp`: `pushed: PushedLists` (a list in a message replaces only that list); `watch` → `tuner.tune(channel)` and `handle({ type: 'taken' })`; `key` → `handle({ type: 'press', key: KEY_NAMES[key] })` with `KEY_NAMES = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', ok: 'Enter', back: 'BrowserBack' }` and `guide` as `Enter` when the guide is closed, `BrowserBack` when open; `control` → `tuner.control`; `context` as today. If Task 1 found the remote's play / pause key reaching the page, that `key` is claimed only while an embed is live and becomes `tuner.control('play' | 'pause')` by the sample's `paused`; otherwise leave it out (and this test with it). The context uses `surfFor(view.channel, …)` and `guideGroups(list, favorites, pushed)`. Messages: `offline` → "<name> is offline. Press Up or Down for another channel."; `not-embeddable` → "<name> can't be played on a TV. Press Up or Down for another channel."; `blocked` → phase 1's "not available" message with the debug line. `sendNow` fills `kind`, `id: channelId`, `login` (a VOD's), `reason`, `surf: { list, name, count }`, `quality: qualityLabel(report)` (in `tvText.ts`: height → `${height}p`, plus `60` when fps ≥ 45), `at` / `duration` for VODs and YouTube. Guide rows of kind `twitch` / `twitch-vod` get class `tv-row-twitch` (colour `#9146FF`), `youtube` gets `tv-row-youtube` (`#FF0000`), with `detail` (Twitch's game) under the name.
+- [ ] **Step 3: Implement** in `TvApp`: `pushed: PushedLists` (a list in a message replaces only that list); `watch` → `tuner.tune(channel)` and `handle({ type: 'taken' })`; `key` → `handle({ type: 'press', key: KEY_NAMES[key] })` with `KEY_NAMES = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', ok: 'Enter', back: 'BrowserBack' }` and `guide` as `Enter` when the guide is closed, `BrowserBack` when open; `control` → `tuner.control`; `context` as today. The player bar: `RemoteContext.seekable` is true for a `twitch-vod`, or a `youtube` channel with `live: false`, once the engine reports a `duration`; `paused` comes from the tuner's state; a `seekBy` effect becomes `tuner.control('seek', clamp(sample.time + seconds, 0, duration))`; the bar (`TvPlayerBar.tsx`, a `role="status"` region named "Player") shows the name, `m:ss / h:mm:ss`, a progress line and Paused / Playing in the banner's band, and `pictureSize` treats it as `banner`. If Task 1 found the remote's play / pause key reaching the page, that `key` is claimed only while an embed is live and becomes `tuner.control('play' | 'pause')` by the sample's `paused`; otherwise leave it out (and this test with it). The context uses `surfFor(view.channel, …)` and `guideGroups(list, favorites, pushed)`. Messages: `offline` → "<name> is offline. Press Up or Down for another channel."; `not-embeddable` → "<name> can't be played on a TV. Press Up or Down for another channel."; `blocked` → phase 1's "not available" message with the debug line. `sendNow` fills `kind`, `id: channelId`, `login` (a VOD's), `reason`, `surf: { list, name, count }`, `quality: qualityLabel(report)` (in `tvText.ts`: height → `${height}p`, plus `60` when fps ≥ 45), `at` / `duration` for VODs and YouTube. Guide rows of kind `twitch` / `twitch-vod` get class `tv-row-twitch` (colour `#9146FF`), `youtube` gets `tv-row-youtube` (`#FF0000`), with `detail` (Twitch's game) under the name.
 - [ ] **Step 4: Run** the receiver suite and see it pass; run `node ./node_modules/vite/bin/vite.js build --config vite.cast.config.ts` and see it build.
 - [ ] **Step 5: Commit:** `git commit -m "feat(cast): the TV plays what watch sends, keeps the lists, takes keys and controls, and tells the kind and reason"`
 
