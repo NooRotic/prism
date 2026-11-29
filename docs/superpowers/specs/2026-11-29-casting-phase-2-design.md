@@ -7,6 +7,9 @@ PR #141).
 **Whose words are whose:** lines marked **Owner** are the owner's decisions. Everything else is the writer's proposal;
 "Calls made by the writer" at the end lists them for the owner to check.
 
+The mockups the owner chose from are kept beside this document, in `2026-11-29-casting-phase-2/`: `cast-view-layout.html`
+(layout C) and `tv-picture-box.html` (squeeze-back, option A). Open them in a browser.
+
 ## Intent
 
 **Owner:** "lets take findings and implement". Twitch and YouTube play on PRISM's TV page and work with the remote the way
@@ -62,8 +65,8 @@ Phase 1's anti-goals stand (a black or frozen screen with no explanation; needin
 leaving by accident or never; an address on screen or in a log; breaking pages for people with no Cast). Also:
 
 - PRISM's own banner, guide or card pausing a Twitch picture.
-- The remote feeling sticky: keys must not wait behind a new player starting (measured: 150-900 ms; changing channel on
-  one player: under 25 ms).
+- The remote feeling sticky. Changing channel within Twitch uses one player (keys wait under 25 ms). A switch into Twitch
+  from another kind starts a new player, and keys may wait up to 0.9 s once while it starts: accepted.
 - A muted TV because a player "tried muted first" (the site's Twitch player does this after 3 s; the TV never does).
 - A token or a viewer account reaching the TV. The TV gets names and ids only.
 - The cast view becoming a second site that behaves differently from the pages it lists.
@@ -89,7 +92,7 @@ over many hours; the Chromecast Ultra.
 
 - **1. One tuner, more players (Owner's pick).** A channel can be HLS, DASH, a Twitch live channel, a Twitch VOD or a
   YouTube video. The tuner hands each to the player for its kind: Cast's own (as today), one long-lived Twitch player, or
-  the YouTube player. One guide, one remote, one set of states; Up from a Twitch channel can land on a starred stream.
+  the YouTube player. One guide, one remote, one set of states; another kind of channel is one guide away.
 - **2. An embed mode beside the tuner.** Phase 1 untouched; a separate embed screen with its own state, surfing and
   guide. Faster to a first version, but two guides and two remote rules to keep in step. Not picked.
 - **Ruled out:** dropping Cast's player and playing everything in the page. Phase 1 found that two players in one receiver
@@ -129,6 +132,7 @@ three engines and **only one is live at a time**. Moving between kinds stops the
   Never the site's `TwitchEmbedPlayer` (it rebuilds the player per channel and mutes after 3 s).
 - **YouTube**: the IFrame API (`https://www.youtube.com/iframe_api`), `controls: 0`, `origin` set to the TV page's
   origin, `loadVideoById(id, at)`. Errors 101 / 150 (embedding refused) and 100 (not found) are a failure with a reason.
+  One player for as long as YouTube videos are on, destroyed when another kind is tuned.
 - **Movement is still the test for "playing"** (phase 1): `sample()` reads the embed's current time. The 20 s rule for
   "not available" stays; an embed start of up to 11 s fits in it.
 - **Late events.** Each tune keeps its number (phase 1); an embed event counts only for the tune that caused it. For
@@ -137,6 +141,12 @@ three engines and **only one is live at a time**. Moving between kinds stops the
 - **Offline, refused, blocked** are failures with a reason the TV shows and sends: `offline` ("<name> is offline"),
   `not-embeddable` ("<name> can't be played on a TV"), `blocked` (Twitch reports `online` with known codecs and 0 frames
   for 8 s: a covered player; it should never happen, and shows the debug line).
+- **Ads and mature channels.** The TV is never signed in, so Twitch may show ads, and a mature-content gate the TV cannot
+  click. An ad never counts as a failure (the 20 s and 8 s rules must not fire during one); how an ad shows up, and
+  whether the gate can be passed, is part of piece 1, step 1. A gate that cannot be passed is `not-embeddable`.
+- **The remote's play / pause key.** Phase 1 leaves media keys to Cast, which has no media while an embed plays. If step 1
+  shows the key reaching the page, the TV sends it to the playing embed; otherwise play / pause for Twitch and YouTube is
+  the cast view's button.
 - Embeds never take the keyboard focus: the frame gets `tabindex="-1"`, no fullscreen permission, and PRISM's layer keeps
   `pointer-events: none`. Keys keep arriving through Cast's layer, as the lab showed.
 
@@ -172,20 +182,26 @@ The picture box has three sizes, for every kind of channel (one look; see the wr
 
 1. The picture is resized by its real box (left, top, width, height), **never** by `transform: scale`, `opacity` or
    `filter` on it or anything around it (they count as hidden for Twitch).
-2. No PRISM element overlaps the picture box while a picture plays. The clock, notices and the debug line move into the
-   interface area.
+2. No PRISM element overlaps the picture box while a picture plays, the rainbow ring's turning layer included (it is
+   clipped to its panel). The clock, notices and the debug line move into the interface area.
 3. Piece 1 snaps between sizes. A short animation is added only if the lab measures it as smooth on the Gen 5 with Twitch
-   playing (piece 3).
+   playing (piece 3). The lab also logs the picture's resolution at each size: if Twitch drops quality and rebuffers on
+   every guide open, the sizes are revisited.
 4. With nothing playing (start screen, failure, finished, offline) there is no picture to protect; the messages stay as in
    phase 1.
 5. YouTube does not pause when covered, but gets the same layout: one look, one set of rules.
+6. **If a playing Twitch picture does not survive being resized** (step 1 checks it), the fallback is the measured one:
+   PRISM's interface is drawn over the picture, Twitch pauses, and the TV calls `play()` as soon as the interface goes
+   (about 1 s and a short stutter each time).
 
 ### Surfing and the guide
 
-- **Surf list by kind:** a Twitch live channel or VOD goes through **Twitch Live** (the follows the computer sent); a
-  YouTube video through the **YouTube** list the computer sent; HLS / DASH by phase 1's rule (favorites, the page's group,
-  everything). A channel that is not in its list: the first Down goes to the first entry, the first Up to the last (phase
-  1).
+- **Surf list by kind** (Owner's option 1, for Twitch): a Twitch live channel or VOD goes through **Twitch Live** (the
+  follows the computer sent); a YouTube video through the **YouTube** list the computer sent; HLS / DASH by phase 1's rule
+  (favorites, the page's group, everything). **Up / Down never cross into another kind**: the guide (Left / Right between
+  groups) and the cast view do that. A list with fewer than two entries is nothing to move through (phase 1), so Up /
+  Down fall back to the HLS / DASH surf list. A channel that is not in its list: the first Down goes to the first entry,
+  the first Up to the last (phase 1).
 - **Guide groups:** Favorites, Twitch Live, YouTube, All, then the stream list's groups. Empty groups are skipped (phase 1),
   so a TV that got no lists looks as it does today.
 - **Twitch Live** lists only channels that were live when the computer sent the list. A channel that has gone offline
@@ -199,7 +215,9 @@ The picture box has three sizes, for every kind of channel (one look; see the wr
 Cast closes an app after a while with no Cast media playing, and Twitch and YouTube are not Cast media, so the TV sets
 `disableIdleTimeout` when it starts (it cannot be switched later) and closes itself instead: **after 10 minutes with
 nothing playing and no key pressed** (start screen, failure, offline, finished), whether or not a computer is connected.
-A playing picture never times out. This replaces phase 1's "Cast closes the idle app after its own time".
+A playing picture never times out. Paused counts too, more slowly: after 10 minutes paused with no key the interface goes
+(only the still picture stays), and after 30 minutes the TV closes. This replaces phase 1's "Cast closes the idle app
+after its own time".
 
 ## The cast view (`/cast-view`)
 
@@ -210,9 +228,11 @@ A playing picture never times out. This replaces phase 1's "Cast closes the idle
 - **Google's sender script loads:** on the HLS page and in a tab that was casting (phase 1), on `/cast-view`, and on every
   page in a browser that has cast before (a `localStorage` mark set when a cast starts). A visitor who has never cast
   never loads it outside the HLS page. This widens phase 1's rule only for people who cast.
-- **Starting a cast with PRISM's own Cast button** (header or HLS page) opens `/cast-view`, remembering the page you were
-  on. A reload that rejoins, or a cast started from Chrome's own menu, does not move you; the header then shows a
-  "Casting · Open cast view" pill.
+- **Starting a cast with PRISM's own buttons opens `/cast-view`.** The header button only connects (the TV keeps what it
+  has, or waits). A page's own button sends that page's channel first: the HLS page's Cast button its stream (phase 1,
+  join rule included); "Put this on the TV" on a Twitch or YouTube page its channel or video, always (pressing it is an
+  explicit choice). The cast view keeps the page you came from for a "Back to <page>" link. A reload that rejoins, or a
+  cast started from Chrome's own menu, does not move you; the header then shows a "Casting · Open cast view" pill.
 - `/cast-view` opened with no cast: "Not casting", the Cast button, and the columns, which work as links to the pages.
 
 ### Layout (Owner: C)
@@ -233,9 +253,10 @@ A playing picture never times out. This replaces phase 1's "Cast closes the idle
 └────────────────────┴────────────────────────────────────────────────────────┴────────────────────┘
 ```
 
-- **The panel** shows what the TV says (`now`): the kind, the name, the state in words (phase 1's `WORDS`), the reason of
-  a failure, and what Up / Down go through. Its buttons send the same keys as the TV's remote (▲ ▼ ◀ ▶ OK, Back, Guide) and
-  control play / pause, mute and volume. With the panel focused, the computer's arrow keys, Enter and Backspace drive the
+- **The panel** shows what the TV says (`now`): the kind, the name, the state in words (phase 1's `WORDS`), the picture's
+  quality when the TV reports it, the reason of a failure, and what Up / Down go through. Its buttons send the same keys
+  as the TV's remote (▲ ▼ ◀ ▶ OK, Back, Guide), control play / pause and seeking (`control`), and set mute and volume
+  through Cast's own receiver volume (the volume the remote's keys change, for every kind). With the panel focused, the computer's arrow keys, Enter and Backspace drive the
   TV too. Each click is one press (the TV's held-key rules apply to the real remote only). For a VOD or YouTube video a
   progress bar seeks (piece 3).
 - **The columns.** A click puts the card on the TV; the card the TV is on has a green outline (it follows `now`, as the
@@ -272,20 +293,25 @@ A playing picture never times out. This replaces phase 1's "Cast closes the idle
 
 While connected, the cast view (and any page, once casting) sends `lists` to the TV: the live follows and the YouTube
 queue, each capped at 200 entries, on connect and whenever one changes. The TV keeps the last lists in memory; a TV that
-relaunches waits for the next send. Nothing the TV shows needs the computer after that.
+relaunches waits for the next send. Nothing the TV shows needs the computer after that. A missing or empty list never
+replaces one the TV has (a signed-out phone joining must not wipe the owner's follows). A YouTube video the TV plays for
+30 s is recorded as watched on the computer, as the YouTube page does (it feeds Catch up).
 
 ### Stopping and ending
 
 - **Stop casting** in the cast view: you go to the page of what the TV was showing (`/twitch/<login>`, the channel page for
-  a VOD, `/youtube/<id>`, `/hls-dash/<id>`), and it plays there (an explicit stop means "here now", as on the HLS page).
+  a VOD, `/youtube/<id>`, `/hls-dash/<id>`), and it plays there (an explicit stop means "here now", as on the HLS page). A
+  recording has no address of its own, so a VOD opens its channel's page without resuming the recording.
 - **The cast ending any other way** (Back on the TV, the idle close, the network): the cast view says "Casting ended" with
   a "Play here" button. Nothing makes sound by itself (phase 1).
 
 ### Twitch and YouTube pages while casting
 
 "Coming soon" is replaced by one line above the player, never over it: "Your TV is playing <name>." with **Put this on
-the TV** and **Cast view**. The page otherwise works as today; putting it on the TV stops its own player (one stream, not
-two), as the HLS page does.
+the TV** and **Cast view**. The page otherwise works as today. **Put this on the TV** sends the page's channel or video
+(on an offline channel page that is playing a recording, that recording at its current position) and opens the cast
+view, so the page's own player goes (one stream, not two). These pages never get a casting panel of their own and never
+follow the TV: that is the cast view's job.
 
 ## Messages
 
@@ -297,20 +323,20 @@ Sender to TV:
 | Type | Payload |
 |---|---|
 | `context` (phase 1) | `{ favorites: string[] }` |
-| `watch` | `{ channel: CastChannel (twitch, twitch-vod or youtube), list?: 'twitch-live' \| 'youtube' \| null }` |
+| `watch` | `{ channel: CastChannel }` (twitch, twitch-vod or youtube; the surf list follows from the kind) |
 | `lists` | `{ twitchLive?: Array<{ login, name, game?, logo? }>, youtube?: Array<{ videoId, name, live?, logo? }> }` |
 | `key` | `{ key: 'up' \| 'down' \| 'left' \| 'right' \| 'ok' \| 'back' \| 'guide' }` |
-| `control` | `{ action: 'play' \| 'pause' \| 'mute' \| 'unmute' \| 'volume' \| 'seek', value?: number }` (volume 0-1, seek in seconds) |
+| `control` | `{ action: 'play' \| 'pause' \| 'seek', value?: number }` (seek in seconds). Volume and mute use Cast's own receiver volume, not a message. |
 
 TV to sender:
 
 | Type | Payload |
 |---|---|
 | `caps` | `{ tv: 2, kinds: ['hls','dash','twitch','twitch-vod','youtube'] }`, once per connect, before `now` |
-| `now` (extended) | `{ kind, id, name, state, reason?, surf?: { list, name, count }, muted?, volume?, at?, duration? }` |
+| `now` (extended) | `{ kind, id, login?, name, state, reason?, surf?: { list, name, count }, quality?, at?, duration? }` (`login` for a VOD; `quality` such as `1080p60`) |
 
-- `now.state` keeps phase 1's seven words; `reason` is `'offline' | 'not-embeddable' | 'blocked'`. An older sender ignores
-  the new fields.
+- `now.state` keeps phase 1's seven words; `reason` is `'offline' | 'not-embeddable' | 'blocked'`, and an unknown reason
+  is read as none (a later reason needs no new version). An older sender ignores the new fields.
 - **A sender that gets no `caps` is talking to a phase 1 TV:** the Twitch and YouTube cards are disabled with "Update the
   TV app".
 - **Deploy order:** the site first, the TV after, so an old HLS page never reads a Twitch login as a stream id for long.
@@ -328,12 +354,20 @@ address. Remote presses are not counted. `CountedNote` says so.
 
 Each piece gets its own plan and PR.
 
-1. **The TV.** Step 1, before anything else: on the Gen 5, a Twitch player inside PRISM's real `.tv` layer (with
-   `touch-controls` faded) plays and keys arrive; if not, stop and redesign the stacking. Then: channels and messages
-   (`watch`, `lists`, `key`, `control`, `caps`, `now`), the Twitch and YouTube engines, the tuner across kinds, surfing and
-   guide groups, squeeze-back, the idle close, failure reasons. On the sender: the message support, "Put this on the TV" on
-   the Twitch and YouTube pages, and sending lists while casting. The lab's sender is the stand-in for the cast view until
-   piece 2.
+1. **The TV.** It starts after PR #141 (the lab) is merged.
+   - **Step 1, before anything else**, in the cast lab on the Gen 5, with a test page built like PRISM's (the full-screen
+     `.tv` layer, `touch-controls` faded): a Twitch player plays and keys arrive; a playing Twitch picture survives being
+     resized to the squeeze-back sizes (frames, quality and key waits logged); what an ad and a mature channel do; whether
+     the remote's play / pause key reaches the page. If the stacking fails, stop and redesign it; if resizing fails, use
+     squeeze-back rule 6.
+   - Then: channels and messages (`watch`, `lists`, `key`, `control`, `caps`, `now`), the Twitch and YouTube engines, the
+     tuner across kinds, surfing and guide groups, squeeze-back, the idle close, failure reasons. On the sender: the
+     message support, "Put this on the TV" on the Twitch and YouTube pages, and sending lists while casting.
+   - **It is tried on a staging copy of the TV page** (`PRISM/casting/staging/`, uploaded by the TV deploy tool with a
+     `--staging` switch) through a Cast app whose receiver is that copy; `/tv/` is replaced only after the device
+     checklist passes, so the working HLS casting is never broken on the way.
+   - Until piece 2, the lab's sender (given that app's id and PRISM's namespace) stands in for the cast view's `key`,
+     `control` and `lists`.
 2. **The cast view.** The header Cast button and the script-loading rule, `/cast-view` with the panel and the Twitch
    Live, YouTube (Catch up) and Streams columns, the chat column following the TV, the phone tabs, arriving and leaving,
    counting.
@@ -354,7 +388,8 @@ Each piece gets its own plan and PR.
 - On the Gen 5, by the owner, from a written checklist: Twitch from the cast view, flip through follows, the guide beside a
   playing Twitch picture, an offline follow, a VOD, a YouTube video and one that refuses embedding, Up from Twitch to a
   starred stream, volume and mute from the panel, the remote panel's keys, the chat following a flip and a message sent
-  from it, close the laptop and keep flipping, the idle close, Stop casting back to the page.
+  from it, close the laptop and keep flipping, the idle close, Stop casting back to the page. The Gen 5 is the target; one
+  run on the Chromecast Ultra is recorded, not required (as in phase 1), so `caps` stays one fixed list.
 
 ## Left to the builder
 
@@ -366,22 +401,47 @@ whether the HLS page's "follow the TV" and "return on Stop" logic moves into a h
 
 1. Squeeze-back applies to HLS / DASH too, for one look (the owner's rule was for embeds). If Cast's player misbehaves
    when resized on the device, HLS / DASH keep phase 1's overlays.
-2. The TV turns off Cast's idle close and closes itself after 10 minutes with nothing playing and no key (phase 1 kept
-   Cast's own; embeds are not Cast media, so it cannot stay).
+2. The TV turns off Cast's idle close and closes itself after 10 minutes with nothing playing and no key; paused, the
+   interface goes after 10 minutes and the TV closes after 30 (phase 1 kept Cast's own close; embeds are not Cast media,
+   so it cannot stay).
 3. Google's sender script loads on every page only in a browser that has cast before (phase 1 loaded it on the HLS page
    only).
-4. PRISM's own Cast buttons open the cast view; a rejoin or Chrome's own menu does not move you.
-5. Stop casting in the cast view goes to the TV's channel's page and plays it there.
+4. PRISM's own buttons open the cast view: the header button only connects; a page's button sends its channel first.
+   A rejoin or Chrome's own menu does not move you.
+5. Stop casting in the cast view goes to the TV's channel's page and plays it there; a VOD opens its channel's page
+   without resuming.
 6. A VOD or a YouTube video is not seekable from the TV's remote; Left / Right keep opening the share card. Seeking is in
    the cast view (piece 3).
 7. The Twitch VODs column shows one channel's VODs at a time (the one on the TV, or one picked), not every follow's
    (that would be one Twitch request per follow).
 8. The YouTube column uses the saved Catch up queue, with a Refresh button for a full load.
 9. Twitch Live on the TV holds only channels live when it was sent; an offline one shows a message and is not skipped.
-10. A VOD's Up / Down go through Twitch Live.
-11. The TV keeps the lists in memory only; a relaunched TV waits for a computer to send them again.
+10. Up / Down stay inside the playing kind's list (a VOD's go through Twitch Live); kinds change through the guide or
+    the cast view. A list under two entries falls back to the HLS / DASH surf list.
+11. The TV keeps the lists in memory only; a relaunched TV waits for a computer to send them again, and a missing or
+    empty list never replaces one it has.
 12. Each click on the panel is one press; held keys stay the real remote's.
-13. Counting: one `Cast` / `picked` event named by kind, nothing else.
-14. Twitch and YouTube pages keep playing locally while casting until "Put this on the TV" is pressed.
-15. The chat is a column at the right edge of the cast view (hideable, with a pop-out), switches when the TV reports a new
-    channel, and is a tab on a phone. VODs, non-live YouTube and streams show no chat.
+13. Volume and mute are Cast's own receiver volume, the same one the remote changes, for every kind.
+14. Counting: one `Cast` / `picked` event named by kind, nothing else.
+15. Twitch and YouTube pages get no casting panel and never follow the TV; "Put this on the TV" sends the page's channel,
+    video or playing recording and opens the cast view.
+16. The chat is a column at the right edge of the cast view (hideable, with a pop-out), switches when the TV reports a
+    new channel, and is a tab on a phone. VODs, non-live YouTube and streams show no chat.
+17. If a playing Twitch picture does not survive resizing, PRISM's interface covers it and the TV calls `play()` when
+    the interface goes.
+18. Piece 1 is tried on a staging copy of the TV page through a Cast app pointed at it; `/tv/` is replaced only after
+    the device checklist passes.
+19. The Gen 5 is the target; the Ultra gets one recorded run; `caps` is one fixed list.
+20. An ad never counts as a failure; a mature gate that cannot be passed is `not-embeddable`.
+
+## Review
+
+A fresh builder read the draft (2026-11-29) with the phase 1 specs and the cast code. It found Up / Down across kinds
+stated two ways (settled in call 10), and open points on what the Twitch and YouTube pages do after "Put this on the TV"
+(call 15), what PRISM's Cast buttons send (call 4), piece 1's sender, staging and the lab (piece 1, call 18), volume (call
+13), a fallback if resizing fails (call 17), recordings (calls 5 and 15), pausing and the idle close (call 2) and other
+devices (call 19). Its ideas also brought in: the ring clipped to its panel, ads and the mature gate, quality at each
+size, the remote's play / pause key, unknown reasons read as none, empty lists ignored, a YouTube player destroyed on a
+change of kind, `quality` and `login` in `now`, and Catch up's watched record. Two points went to the owner: whether Up /
+Down cross kinds, and the Cast app for staging.
+

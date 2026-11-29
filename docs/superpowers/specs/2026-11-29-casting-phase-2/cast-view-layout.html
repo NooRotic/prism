@@ -1,0 +1,161 @@
+<style>
+  .option .content { min-width:0; } .cv { max-width:100%; overflow:hidden; background:#0b0b10; color:#e8e8f0; font:13px/1.35 system-ui,sans-serif; border-radius:10px; padding:10px; }
+  .cv * { box-sizing:border-box; }
+  .cv-now { display:flex; flex-wrap:wrap; align-items:center; gap:10px; background:#15151d; border:1px solid #2a2a36; border-radius:8px; padding:8px 10px; }
+  .cv-now .lbl { font-size:10px; letter-spacing:.08em; color:#9aa0b5; text-transform:uppercase; }
+  .cv-now .name { font-weight:600; }
+  .cv-now .state { color:#39ff14; font-size:12px; }
+  .cv-btn { background:#1d1d27; border:1px solid #333; border-radius:6px; padding:3px 8px; color:#e8e8f0; font-size:12px; white-space:nowrap; }
+  .cv-spacer { flex:1; }
+  .tw { color:#9146ff; } .yt { color:#ff3b3b; } .hl { color:#39ff14; }
+  .badge { display:inline-block; font-size:10px; font-weight:700; padding:1px 5px; border-radius:4px; color:#fff; }
+  .b-tw { background:#9146ff; } .b-yt { background:#e02020; } .b-hl { background:#1f6f12; }
+  .cv-cols { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:8px; }
+  .cv-col { background:#111118; border:1px solid #23232e; border-radius:8px; padding:6px; min-height:220px; }
+  .cv-col h4 { margin:2px 2px 6px; font-size:12px; } .cv-col h4 small { display:block; }
+  .cv-col h4 small { color:#9aa0b5; font-weight:400; }
+  .cv-card { min-width:0; display:flex; flex-direction:column; gap:6px; padding:5px; border-radius:6px; margin-bottom:5px; background:#17171f; border:1px solid transparent; }
+  .cv-card.on { border-color:#39ff14; box-shadow:0 0 0 1px #39ff14 inset; }
+  .cv-card.off { opacity:.45; }
+  .thumb { width:100%; height:34px; border-radius:4px; flex:none; background:linear-gradient(135deg,#2b2140,#141420); }
+  .thumb.y { background:linear-gradient(135deg,#40211f,#141420); } .thumb.h { background:linear-gradient(135deg,#1c3a17,#141420); }
+  .meta { min-width:0; } .meta b { display:block; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta span { display:block; color:#9aa0b5; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cv-shelf { margin-top:8px; } .cv-shelf h4 { margin:0 0 4px; font-size:12px; }
+  .cv-row { display:flex; gap:6px; overflow:hidden; }
+  .cv-tile { flex:none; width:120px; background:#17171f; border-radius:6px; padding:4px; border:1px solid transparent; }
+  .cv-tile.on { border-color:#39ff14; }
+  .cv-tile .thumb { width:100%; height:58px; margin-bottom:4px; }
+  .cv-hero { display:flex; gap:10px; align-items:stretch; }
+  .cv-hero .screen { width:210px; height:118px; border-radius:8px; background:linear-gradient(135deg,#2b2140,#0f0f16); position:relative; flex:none; }
+  .cv-hero .screen .badge { position:absolute; left:6px; top:6px; }
+  .cv-side { display:grid; grid-template-columns:minmax(150px,190px) minmax(0,1fr); gap:8px; margin-top:0; }
+  .cv-remote { background:#15151d; border:1px solid #2a2a36; border-radius:8px; padding:8px; }
+  .pad { display:grid; grid-template-columns:repeat(3,28px); gap:4px; justify-content:center; margin:8px 0; }
+  .pad div { height:28px; border-radius:6px; background:#1d1d27; border:1px solid #333; display:flex; align-items:center; justify-content:center; font-size:12px; }
+  .pad .ok { background:#1f3a18; border-color:#39ff14; color:#39ff14; font-weight:700; }
+  .cv-cols3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+</style>
+
+<h2>The cast view: which layout feels right?</h2>
+<p class="subtitle">While PRISM casts, the sender becomes this page. Click any card to put it on the TV; the card that is on the TV has a green outline. On a phone the sections become tabs.</p>
+
+<div class="options">
+
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Columns, side by side</h3>
+      <p>A strip at the top says what the TV shows and holds the controls. Below it, one scrolling column per source.</p>
+      <div class="cv">
+        <div class="cv-now">
+          <span class="badge b-tw">TWITCH</span>
+          <div><div class="lbl">On the TV · Living room</div><div class="name">audrareins <span class="state">● playing · 1080p60</span></div></div>
+          <div class="cv-spacer"></div>
+          <span class="cv-btn">▲ ▼ Twitch Live (3)</span><span class="cv-btn">⏸ Pause</span><span class="cv-btn">🔇 Mute</span><span class="cv-btn">⏹ Stop casting</span>
+        </div>
+        <div class="cv-cols">
+          <div class="cv-col"><h4><span class="tw">Twitch Live</span><small>your follows</small></h4>
+            <div class="cv-card on"><div class="thumb"></div><div class="meta"><b>audrareins</b><span>Just Chatting · 12.4K</span></div></div>
+            <div class="cv-card"><div class="thumb"></div><div class="meta"><b>denims</b><span>Fortnite · 8.1K</span></div></div>
+            <div class="cv-card"><div class="thumb"></div><div class="meta"><b>vio</b><span>Just Chatting · 6.3K</span></div></div>
+            <div class="cv-card off"><div class="thumb"></div><div class="meta"><b>hasanabi</b><span>offline</span></div></div>
+          </div>
+          <div class="cv-col"><h4><span class="tw">Twitch VODs</span><small>recent</small></h4>
+            <div class="cv-card"><div class="thumb"></div><div class="meta"><b>audrareins · last night</b><span>6:12:40 · 2 days ago</span></div></div>
+            <div class="cv-card"><div class="thumb"></div><div class="meta"><b>vio · ranked grind</b><span>4:03:11 · 3 days ago</span></div></div>
+            <div class="cv-card"><div class="thumb"></div><div class="meta"><b>denims · duos</b><span>5:20:02 · 4 days ago</span></div></div>
+          </div>
+          <div class="cv-col"><h4><span class="yt">YouTube</span><small>Catch up</small></h4>
+            <div class="cv-card"><div class="thumb y"></div><div class="meta"><b>New upload · S</b><span>18:24 · 3 h ago</span></div></div>
+            <div class="cv-card"><div class="thumb y"></div><div class="meta"><b>From Watch Later · W</b><span>42:10</span></div></div>
+            <div class="cv-card"><div class="thumb y"></div><div class="meta"><b>Related · R</b><span>11:52</span></div></div>
+            <div class="cv-card"><div class="thumb y"></div><div class="meta"><b>● LIVE · a subscription</b><span>live now · 2.1K</span></div></div>
+          </div>
+          <div class="cv-col"><h4><span class="hl">Streams</span><small>HLS / DASH</small></h4>
+            <div class="cv-card"><div class="thumb h"></div><div class="meta"><b>★ A news channel</b><span>HLS · News</span></div></div>
+            <div class="cv-card"><div class="thumb h"></div><div class="meta"><b>★ A music channel</b><span>HLS · Music</span></div></div>
+            <div class="cv-card"><div class="thumb h"></div><div class="meta"><b>Big Buck Bunny</b><span>DASH · Demo</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Shelves, one row per source</h3>
+      <p>The TV's picture is large at the top, like a hero. Each source is a row that scrolls sideways, like a streaming app's home screen.</p>
+      <div class="cv">
+        <div class="cv-hero">
+          <div class="screen"><span class="badge b-tw">TWITCH</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;flex:1">
+            <div class="lbl" style="font-size:10px;color:#9aa0b5;letter-spacing:.08em">ON THE TV · LIVING ROOM</div>
+            <div style="font-size:16px;font-weight:600">audrareins <span class="state" style="color:#39ff14;font-size:12px">● playing · 1080p60</span></div>
+            <div style="color:#9aa0b5">Just Chatting · 12.4K watching · ▲ ▼ go through Twitch Live (3)</div>
+            <div style="display:flex;gap:6px"><span class="cv-btn">⏸ Pause</span><span class="cv-btn">🔇 Mute</span><span class="cv-btn">⏹ Stop casting</span></div>
+          </div>
+        </div>
+        <div class="cv-shelf"><h4 class="tw">Twitch Live</h4><div class="cv-row">
+          <div class="cv-tile on"><div class="thumb"></div><div class="meta"><b>audrareins</b><span>12.4K</span></div></div>
+          <div class="cv-tile"><div class="thumb"></div><div class="meta"><b>denims</b><span>8.1K</span></div></div>
+          <div class="cv-tile"><div class="thumb"></div><div class="meta"><b>vio</b><span>6.3K</span></div></div>
+          <div class="cv-tile"><div class="thumb"></div><div class="meta"><b>more…</b><span></span></div></div>
+        </div></div>
+        <div class="cv-shelf"><h4 class="tw">Twitch VODs</h4><div class="cv-row">
+          <div class="cv-tile"><div class="thumb"></div><div class="meta"><b>audrareins</b><span>6:12:40</span></div></div>
+          <div class="cv-tile"><div class="thumb"></div><div class="meta"><b>vio</b><span>4:03:11</span></div></div>
+          <div class="cv-tile"><div class="thumb"></div><div class="meta"><b>denims</b><span>5:20:02</span></div></div>
+        </div></div>
+        <div class="cv-shelf"><h4 class="yt">YouTube · Catch up</h4><div class="cv-row">
+          <div class="cv-tile"><div class="thumb y"></div><div class="meta"><b>New upload</b><span>18:24</span></div></div>
+          <div class="cv-tile"><div class="thumb y"></div><div class="meta"><b>Watch Later</b><span>42:10</span></div></div>
+          <div class="cv-tile"><div class="thumb y"></div><div class="meta"><b>Related</b><span>11:52</span></div></div>
+        </div></div>
+        <div class="cv-shelf"><h4 class="hl">Streams</h4><div class="cv-row">
+          <div class="cv-tile"><div class="thumb h"></div><div class="meta"><b>★ News</b><span>HLS</span></div></div>
+          <div class="cv-tile"><div class="thumb h"></div><div class="meta"><b>★ Music</b><span>HLS</span></div></div>
+          <div class="cv-tile"><div class="thumb h"></div><div class="meta"><b>Big Buck Bunny</b><span>DASH</span></div></div>
+        </div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>A remote beside the columns</h3>
+      <p>A panel on the left mirrors the TV and works as a remote (▲ ▼ ◀ ▶ OK, Back, volume). The columns fill the rest.</p>
+      <div class="cv">
+        <div class="cv-side">
+          <div class="cv-remote">
+            <div style="font-size:10px;color:#9aa0b5;letter-spacing:.08em">ON THE TV · LIVING ROOM</div>
+            <div style="height:90px;border-radius:6px;margin:6px 0;background:linear-gradient(135deg,#2b2140,#0f0f16);position:relative"><span class="badge b-tw" style="position:absolute;left:5px;top:5px">TWITCH</span></div>
+            <div style="font-weight:600">audrareins</div>
+            <div style="color:#39ff14;font-size:12px">● playing · 1080p60</div>
+            <div class="pad"><div></div><div>▲</div><div></div><div>◀</div><div class="ok">OK</div><div>▶</div><div></div><div>▼</div><div></div></div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:center"><span class="cv-btn">↩ Back</span><span class="cv-btn">🔉</span><span class="cv-btn">🔊</span><span class="cv-btn">⏹</span></div>
+          </div>
+          <div class="cv-cols3">
+            <div class="cv-col"><h4><span class="tw">Twitch Live</span><small>follows</small></h4>
+              <div class="cv-card on"><div class="thumb"></div><div class="meta"><b>audrareins</b><span>Just Chatting · 12.4K</span></div></div>
+              <div class="cv-card"><div class="thumb"></div><div class="meta"><b>denims</b><span>Fortnite · 8.1K</span></div></div>
+              <div class="cv-card"><div class="thumb"></div><div class="meta"><b>vio</b><span>Just Chatting · 6.3K</span></div></div>
+            </div>
+            <div class="cv-col"><h4><span class="yt">YouTube</span><small>Catch up</small></h4>
+              <div class="cv-card"><div class="thumb y"></div><div class="meta"><b>New upload · S</b><span>18:24</span></div></div>
+              <div class="cv-card"><div class="thumb y"></div><div class="meta"><b>Watch Later · W</b><span>42:10</span></div></div>
+            </div>
+            <div class="cv-col"><h4><span class="hl">Streams</span><small>HLS / DASH</small></h4>
+              <div class="cv-card"><div class="thumb h"></div><div class="meta"><b>★ News</b><span>HLS</span></div></div>
+              <div class="cv-card"><div class="thumb h"></div><div class="meta"><b>Big Buck Bunny</b><span>DASH</span></div></div>
+            </div>
+          </div>
+        </div>
+        <p style="color:#9aa0b5;font-size:11px;margin:6px 2px 0">Twitch VODs and more columns scroll in from the right.</p>
+      </div>
+    </div>
+  </div>
+
+</div>
