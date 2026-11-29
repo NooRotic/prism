@@ -1,6 +1,6 @@
 # Casting PRISM, phase 2: Twitch and YouTube on the TV, and the cast view
 
-Status: draft 2026-11-29, written for the owner's review. Builds on `2026-11-25-casting-phase-1-design.md` and
+Status: 2026-11-29, builder check done, waiting for the owner's approval. Builds on `2026-11-25-casting-phase-1-design.md` and
 `2026-11-25-casting-tv-look-design.md`; what the TV can do was measured with the cast lab (`tools/cast-lab/FINDINGS.md`,
 PR #141).
 
@@ -198,8 +198,8 @@ The picture box has three sizes, for every kind of channel (one look; see the wr
 
 - **Surf list by kind** (Owner's option 1, for Twitch): a Twitch live channel or VOD goes through **Twitch Live** (the
   follows the computer sent); a YouTube video through the **YouTube** list the computer sent; HLS / DASH by phase 1's rule
-  (favorites, the page's group, everything). **Up / Down never cross into another kind**: the guide (Left / Right between
-  groups) and the cast view do that. A list with fewer than two entries is nothing to move through (phase 1), so Up /
+  (favorites, the page's group, everything). **Up / Down never cross into another kind** (**Owner**: "Stay in the kind"):
+  the guide (Left / Right between groups) and the cast view do that. A list with fewer than two entries is nothing to move through (phase 1), so Up /
   Down fall back to the HLS / DASH surf list. A channel that is not in its list: the first Down goes to the first entry,
   the first Up to the last (phase 1).
 - **Guide groups:** Favorites, Twitch Live, YouTube, All, then the stream list's groups. Empty groups are skipped (phase 1),
@@ -416,8 +416,9 @@ whether the HLS page's "follow the TV" and "return on Stop" logic moves into a h
    (that would be one Twitch request per follow).
 8. The YouTube column uses the saved Catch up queue, with a Refresh button for a full load.
 9. Twitch Live on the TV holds only channels live when it was sent; an offline one shows a message and is not skipped.
-10. Up / Down stay inside the playing kind's list (a VOD's go through Twitch Live); kinds change through the guide or
-    the cast view. A list under two entries falls back to the HLS / DASH surf list.
+10. **Owner confirmed** ("Stay in the kind"): Up / Down stay inside the playing kind's list (a VOD's go through Twitch
+    Live); kinds change through the guide or the cast view. The writer's part: a list under two entries falls back to the
+    HLS / DASH surf list.
 11. The TV keeps the lists in memory only; a relaunched TV waits for a computer to send them again, and a missing or
     empty list never replaces one it has.
 12. Each click on the panel is one press; held keys stay the real remote's.
@@ -443,5 +444,6 @@ stated two ways (settled in call 10), and open points on what the Twitch and You
 devices (call 19). Its ideas also brought in: the ring clipped to its panel, ads and the mature gate, quality at each
 size, the remote's play / pause key, unknown reasons read as none, empty lists ignored, a YouTube player destroyed on a
 change of kind, `quality` and `login` in `now`, and Catch up's watched record. Two points went to the owner: whether Up /
-Down cross kinds, and the Cast app for staging.
+Down cross kinds (**Owner**: stay in the kind), and which Cast app serves the staging copy (a new "PRISM-Staging" app, or
+PRISM-Lab pointed at `/staging/` for the duration; open until piece 1 needs it).
 
