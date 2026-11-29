@@ -48,8 +48,91 @@ export interface CastStream {
   logo: string | null
 }
 
+export type ChannelKind = 'hls' | 'dash' | 'twitch' | 'twitch-vod' | 'youtube'
+
+/** What the TV plays in a player of its own, with no address: a Twitch channel or recording, or a YouTube video. */
+export type EmbedChannel =
+  | { kind: 'twitch'; login: string; name: string; logo: string | null }
+  /** `at`: seconds into the recording. */
+  | { kind: 'twitch-vod'; videoId: string; name: string; login: string | null; at: number }
+  | { kind: 'youtube'; videoId: string; name: string; live: boolean; logo: string | null; at: number }
+
+export type CastChannel = CastStream | EmbedChannel
+
+/** One of the viewer's Twitch follows that is live, as the computer lists them for the TV. */
+export interface TwitchListEntry {
+  login: string
+  name: string
+  game: string | null
+  logo: string | null
+}
+
+/** One YouTube video in the list the computer sends the TV (Catch up's queue). */
+export interface YoutubeListEntry {
+  videoId: string
+  name: string
+  live: boolean
+  logo: string | null
+}
+
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_FAVORITES = 1000
+const LOGIN_PATTERN = /^[a-z0-9_]{3,25}$/
+const VOD_PATTERN = /^[0-9]{6,12}$/
+const YOUTUBE_PATTERN = /^[A-Za-z0-9_-]{11}$/
+const MAX_NAME = 100
+/** The only places a Twitch or YouTube picture may come from. */
+const LOGO_HOSTS: ReadonlySet<string> = new Set(['static-cdn.jtvnw.net', 'i.ytimg.com', 'yt3.ggpht.com'])
+
+export const isEmbed = (channel: CastChannel): channel is EmbedChannel => channel.kind !== 'hls' && channel.kind !== 'dash'
+
+/** A stream's id, a Twitch login, or a video id. */
+export function channelId(channel: CastChannel): string | null {
+  if (channel.kind === 'twitch') return channel.login
+  if (channel.kind === 'twitch-vod' || channel.kind === 'youtube') return channel.videoId
+  return channel.id
+}
+
+/** A picture address from Twitch's or YouTube's own image hosts, over https; anything else is none. */
+export function safeLogo(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const url = new URL(raw)
+    return url.protocol === 'https:' && LOGO_HOSTS.has(url.hostname) ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/** A name to show: trimmed, not empty, not longer than 100 characters. */
+export function nameOf(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const name = raw.trim()
+  return name.length > 0 && name.length <= MAX_NAME ? name : null
+}
+
+const positionOf = (raw: unknown): number => (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 0)
+export const isLogin = (value: unknown): value is string => typeof value === 'string' && LOGIN_PATTERN.test(value)
+export const isVodId = (value: unknown): value is string => typeof value === 'string' && VOD_PATTERN.test(value)
+export const isYoutubeId = (value: unknown): value is string => typeof value === 'string' && YOUTUBE_PATTERN.test(value)
+
+/** A Twitch or YouTube channel as an object (inside a message): never an address, so never an HLS or DASH stream. */
+export function parseChannel(raw: unknown): EmbedChannel | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const name = nameOf(rec.name)
+  if (name === null) return null
+  if (rec.kind === 'twitch') return isLogin(rec.login) ? { kind: 'twitch', login: rec.login, name, logo: safeLogo(rec.logo) } : null
+  if (rec.kind === 'twitch-vod') {
+    if (!isVodId(rec.videoId)) return null
+    return { kind: 'twitch-vod', videoId: rec.videoId, name, login: isLogin(rec.login) ? rec.login : null, at: positionOf(rec.at) }
+  }
+  if (rec.kind === 'youtube') {
+    if (!isYoutubeId(rec.videoId)) return null
+    return { kind: 'youtube', videoId: rec.videoId, name, live: rec.live === true, logo: safeLogo(rec.logo), at: positionOf(rec.at) }
+  }
+  return null
+}
 
 /** Cast hands over an object or, from some senders, its JSON text. */
 function record(raw: unknown): Record<string, unknown> | null {
