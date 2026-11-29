@@ -14,6 +14,7 @@ import { useVideoContext } from '../../hooks/useVideoContext'
 import { useVideoPage } from '../../hooks/useVideoPage'
 import { windowAround } from '../../lib/videoContext'
 import { searchTopic, type VideoPageData } from '../../lib/videoPageApi'
+import { tvNow } from '../../lib/cast/__tests__/tvNow'
 
 vi.mock('../../contexts/AppContext', () => ({ useApp: vi.fn() }))
 vi.mock('../../hooks/useVideoPage', () => ({ useVideoPage: vi.fn() }))
@@ -105,7 +106,7 @@ const live = (over: Partial<VideoPageData> = {}) =>
     data: data({ channelId: 'UC1', live: { state: 'live', viewerCount: 5, startedAt: null }, ...over }),
   })
 
-const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: { id: 'a', name: 'News One', state: 'playing' }, load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {} } satisfies CastApi
+const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {} } satisfies CastApi
 
 describe('YoutubePlayerPage while casting', () => {
   it.each([true, false])('says above the player that YouTube comes later (live: %s)', (isLive) => {

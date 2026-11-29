@@ -349,6 +349,8 @@ export default function HlsPage() {
       return
     }
     pickHold.current = null
+    // Only the TV's streams are this page's channels: a Twitch login or a video id is never followed here.
+    if (tvNow.kind !== 'hls' && tvNow.kind !== 'dash') return
     if (tvNow.id === null || tvNow.id === streamId) return
     const flip = tvNow.state === 'tuning'
     if (!flip && !(first && (rejoined || ON_THE_TV.has(tvNow.state)))) return

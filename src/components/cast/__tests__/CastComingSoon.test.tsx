@@ -3,8 +3,9 @@ import type { CastView } from '../../../lib/cast/castSender'
 import { NO_CAST } from '../../../lib/cast/castSender'
 import CastComingSoon from '../CastComingSoon'
 import { CastContext, type CastApi } from '../castContext'
+import { tvNow } from '../../../lib/cast/__tests__/tvNow'
 
-const api = (view: Partial<CastView>): CastApi => ({ ...NO_CAST, ...view, load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn() })
+const api = (view: Partial<CastView>): CastApi => ({ ...NO_CAST, ...view, load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn(), watch: vi.fn(), sendLists: vi.fn(), sendKey: vi.fn(), control: vi.fn() })
 
 const tree = (value: CastApi) => (
   <CastContext value={value}>
@@ -12,7 +13,7 @@ const tree = (value: CastApi) => (
   </CastContext>
 )
 
-const CONNECTED = { connected: true, device: 'TV', now: { id: 'a', name: 'News One', state: 'playing' as const } }
+const CONNECTED = { connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing' as const) }
 
 it('says Twitch comes later and what the TV keeps playing', () => {
   render(tree(api(CONNECTED)))
@@ -27,7 +28,7 @@ it('names nothing when the TV plays nothing', () => {
 })
 
 it.each(['idle', 'failed', 'ended'] as const)('does not claim the TV keeps playing when it is %s', (state) => {
-  render(tree(api({ ...CONNECTED, now: { id: 'a', name: 'News One', state } })))
+  render(tree(api({ ...CONNECTED, now: tvNow('a', 'News One', state) })))
   expect(screen.getByRole('status').textContent).toBe('Casting Twitch is coming soon.')
 })
 

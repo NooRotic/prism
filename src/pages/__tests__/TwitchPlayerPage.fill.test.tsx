@@ -4,6 +4,7 @@ import { vi } from 'vitest'
 import { CastContext, type CastApi } from '../../components/cast/castContext'
 import { NO_CAST } from '../../lib/cast/castSender'
 import TwitchPlayerPage from '../TwitchPlayerPage'
+import { tvNow } from '../../lib/cast/__tests__/tvNow'
 
 // Fill mode hides everything outside the dock row with a CSS class, so each
 // section under the player must carry it. The heavy children and hooks are
@@ -82,7 +83,7 @@ describe('TwitchPlayerPage in fill mode', () => {
   })
 })
 
-const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: { id: 'a', name: 'News One', state: 'playing' }, load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {} } satisfies CastApi
+const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {} } satisfies CastApi
 
 it('says above the dock, while casting, that Twitch comes later', () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
