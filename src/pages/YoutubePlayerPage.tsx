@@ -19,7 +19,10 @@ import FloatingPanel from '../components/chat/FloatingPanel'
 import ChatDock from '../components/chat/ChatDock'
 import { encodeTarget } from '../lib/youtubeChatTarget'
 import { useFloatingPageSource, useFloatingVideo } from '../components/chat/floatingVideoContext'
-import CastComingSoon from '../components/cast/CastComingSoon'
+import CastPanel, { CastEndedPanel } from '../components/cast/CastPanel'
+import CastThisLine from '../components/cast/CastThisLine'
+import { useOnTv } from '../components/cast/useOnTv'
+import { safeLogo, type EmbedChannel } from '../lib/cast/messages'
 import VideoPopoutBar from '../components/chat/VideoPopoutBar'
 import PlayerHost from '../components/player/PlayerHost'
 import DebugPanel from '../components/layout/DebugPanel'
@@ -167,17 +170,28 @@ export default function YoutubePlayerPage() {
       </div>
     )
 
+  // Put on the TV from here, the video plays there instead of here (one stream, not two). The page never follows the TV.
+  const tv = useOnTv()
+  const pick = (): EmbedChannel | null => {
+    if (!videoId) return null
+    const live = data?.live.state === 'live'
+    const at = live ? 0 : Math.floor(currentYoutubeTime() ?? 0)
+    return { kind: 'youtube', videoId, name: data?.title ?? videoId, live, logo: safeLogo(data?.thumbnail), at }
+  }
+  const shown = tv.onTv ? <CastPanel refused={null} /> : tv.ended ? <CastEndedPanel onPlayHere={tv.playHere} /> : playerOrLoading
+  const castLine = <CastThisLine kind="youtube" pick={pick} onSent={tv.sent} />
+
   if (isLive) {
     return (
       <div className="flex flex-col gap-5 w-full pt-4 pb-8">
         <div className="w-full px-4 md:px-6 lg:px-8 flex flex-col gap-3">
-          <CastComingSoon platform="YouTube" />
+          {castLine}
           <div className="fill-hide w-full max-w-[1600px] mx-auto">{title}</div>
           {/* The dock draws the floating-window panel itself, as on the Twitch page. */}
           <ChatDock
             kind="youtube"
             channel={chatTarget}
-            player={activeTopic ? <TopicVideos key={activeTopic} topic={activeTopic} onReplay={replay} /> : playerOrLoading}
+            player={activeTopic ? <TopicVideos key={activeTopic} topic={activeTopic} onReplay={replay} /> : shown}
           />
         </div>
         {/* Hidden (not unmounted) while the dock fills the window, so nothing scrolls or takes focus behind it. */}
@@ -188,7 +202,7 @@ export default function YoutubePlayerPage() {
 
   return (
     <div className="flex flex-col gap-5 w-full max-w-5xl mx-auto px-4 md:px-6 pt-4 pb-8">
-      <CastComingSoon platform="YouTube" />
+      {castLine}
       {/* One row above the player: the title, and the pop-out button at its right. */}
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">{title}</div>
@@ -206,7 +220,7 @@ export default function YoutubePlayerPage() {
           boxShadow: '0 0 20px rgba(255, 0, 0, 0.1)',
         }}
       >
-        {video.isFloating ? <FloatingPanel onBringBack={video.close} /> : playerOrLoading}
+        {video.isFloating ? <FloatingPanel onBringBack={video.close} /> : shown}
       </div>
       )}
 

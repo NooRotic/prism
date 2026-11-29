@@ -120,7 +120,7 @@ describe('YoutubePlayerPage while casting', () => {
         </MemoryRouter>
       </CastContext>,
     )
-    const line = screen.getByText('Casting YouTube is coming soon. Your TV keeps playing News One.')
+    const line = screen.getByText('Your TV is playing News One.')
     expect(before(line, screen.getByTestId('player'))).toBe(true)
     expect(line.closest('[data-testid="chat-dock"], .aspect-video')).toBeNull()
   })

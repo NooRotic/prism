@@ -22,8 +22,11 @@ const FRAME_STYLE = { backgroundColor: '#000', border: '2px solid var(--accent-h
  * says why the page's own stream did not go to the TV, when it cannot.
  */
 export default function CastPanel({ refused }: { refused: string | null }) {
-  const { device, now, togglePause, stop } = useCast()
+  const { device, now, togglePause, stop, control } = useCast()
   const canPause = now !== null && (now.state === 'playing' || now.state === 'paused' || now.state === 'buffering')
+  // Twitch and YouTube are not Cast media: Cast's own play / pause would do nothing, so they get PRISM's message.
+  const embed = now !== null && now.kind !== 'hls' && now.kind !== 'dash'
+  const playOrPause = () => (embed ? control(now.state === 'paused' ? 'play' : 'pause') : togglePause())
   return (
     <div data-testid="cast-panel" className={FRAME} style={FRAME_STYLE}>
       <Cast size={32} aria-hidden="true" />
@@ -43,7 +46,7 @@ export default function CastPanel({ refused }: { refused: string | null }) {
       )}
       <div className="flex flex-wrap justify-center gap-3">
         {canPause && (
-          <button type="button" onClick={togglePause} className={BUTTON}>
+          <button type="button" onClick={playOrPause} className={BUTTON}>
             {now.state === 'paused' ? 'Play' : 'Pause'}
           </button>
         )}
