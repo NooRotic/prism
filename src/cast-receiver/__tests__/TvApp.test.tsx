@@ -625,3 +625,33 @@ describe('squeeze-back', () => {
     expect(document.documentElement.dataset.picture).toBe('full')
   })
 })
+
+describe('closing when idle', () => {
+  it('leaves after 10 quiet minutes on the start screen, and a key starts the count again', async () => {
+    await open()
+    wait(9 * 60_000)
+    press('ArrowLeft')
+    wait(9 * 60_000)
+    expect(leave).not.toHaveBeenCalled()
+    wait(61_000)
+    expect(leave).toHaveBeenCalled()
+  })
+
+  it('never leaves while a picture plays', async () => {
+    await playing()
+    plays(11 * 60_000)
+    expect(leave).not.toHaveBeenCalled()
+  })
+
+  it('hides everything but the picture after 10 minutes paused, and leaves after 30', async () => {
+    await playing()
+    sample = { time: sample?.time ?? 0, paused: true, ended: false, stopped: false }
+    wait(1000)
+    expect(banner()).toBeInTheDocument()
+    wait(10 * 60_000)
+    expect(banner()).toBeNull()
+    expect(leave).not.toHaveBeenCalled()
+    wait(20 * 60_000)
+    expect(leave).toHaveBeenCalled()
+  })
+})

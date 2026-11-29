@@ -9,6 +9,7 @@ import TvBanner from './TvBanner'
 import TvClock from './TvClock'
 import TvGuide from './TvGuide'
 import TvShareCard from './TvShareCard'
+import { idleAction } from './idle'
 import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
 import { debugLine } from './tvText'
 import { useChannelList } from './useChannelList'
@@ -74,6 +75,13 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
   /** What the player said last, and when. */
   const [player, setPlayer] = useState<{ report: EngineReport; at: number }>(() => ({ report: engine.report(), at: performance.now() }))
   const qr = useQrStyle()
+  /** The last key, message from the computer or change of state: the idle close counts from it. */
+  const quietSince = useRef(0)
+  useLayoutEffect(() => {
+    quietSince.current = performance.now()
+  }, [])
+  /** Paused and quiet for long: only the still picture stays on screen. */
+  const [hidden, setHidden] = useState(false)
 
   const context = useMemo<RemoteContext>(
     () => ({
@@ -105,6 +113,7 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       const before = handNow.current
       const result = remote(before, event, at, contextNow.current)
       handNow.current = result.state
+      if (event.type !== 'tick' && (result.claimed || event.type === 'taken')) quietSince.current = performance.now()
       if (event.type !== 'tick' || !sameToSee(before, result.state)) setHand(result.state)
       // A new press takes a notice away; a key that is only being held does not.
       if (event.type === 'keydown' && result.claimed && !result.state.lastKey?.repeating) setNotice(null)
@@ -135,7 +144,14 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
     [engine, tuner, handle],
   )
 
-  useLayoutEffect(() => onContext((message) => setFavorites(message.favorites)), [onContext])
+  useLayoutEffect(
+    () =>
+      onContext((message) => {
+        quietSince.current = performance.now()
+        setFavorites(message.favorites)
+      }),
+    [onContext],
+  )
 
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -160,6 +176,13 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       const now = performance.now()
       tuner.tick(now)
       handle({ type: 'tick' }, now)
+      const seen = tuner.view()
+      const idle = idleAction(seen.state, seen.channel !== null, quietSince.current, now)
+      if (idle === 'close') {
+        quietSince.current = now
+        leave()
+      }
+      setHidden(idle === 'hide')
       if (!debugShown.current) return
       const starting = tuner.view().state === 'tuning' || tuner.view().state === 'buffering'
       slow = (slow + 1) % SLOW_POLL_TICKS
@@ -169,7 +192,7 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       }
     }, TICK_MS)
     return () => clearInterval(id)
-  }, [tuner, handle, engine])
+  }, [tuner, handle, engine, leave])
 
   // The card shows the style the owner chose in /admin: asked again each time it comes up.
   const cardAt = hand.card?.at ?? null
@@ -202,6 +225,7 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       const before = last
       last = tuner.view()
       tell()
+      if (last.state !== before.state || last.channel !== before.channel) quietSince.current = performance.now()
       const at = performance.now()
       if (last.channel !== before.channel) {
         setTiming({ tuneAt: at, startedInMs: null })
@@ -266,12 +290,21 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
   // Squeeze-back: a picture that is on (starting, playing, paused) is never covered; PRISM's panels go beside it.
   const pictureOn = channel !== null && (state === 'tuning' || state === 'playing' || state === 'buffering' || state === 'paused')
   const bannerUp = Boolean(named && !guide && !card)
-  const size = pictureSize({ guide: Boolean(guide), card: Boolean(card), banner: bannerUp, notice: notice !== null, bar: false, playing: pictureOn })
+  const size = hidden ? 'full' : pictureSize({ guide: Boolean(guide), card: Boolean(card), banner: bannerUp, notice: notice !== null, bar: false, playing: pictureOn })
   useLayoutEffect(() => {
     // Cast's own player is outside this page's React tree: it takes the same box through this attribute (tv.css).
     document.documentElement.dataset.picture = size
   }, [size])
   const slot = (panel: Panel): Rect | undefined => (size === 'full' ? undefined : BOXES[size].panels[panel])
+
+  if (hidden) {
+    // Paused and quiet for 10 minutes: only the still picture, until a key or the close at 30.
+    return (
+      <div className="tv">
+        <div className="tv-picture" style={boxStyle(BOXES.full.picture)} />
+      </div>
+    )
+  }
 
   return (
     <div className="tv">

@@ -31,6 +31,8 @@ declare namespace cast.framework {
   class CastReceiverOptions {
     customNamespaces?: Record<string, string>
     useShakaForHls?: boolean
+    /** Read once, at start: Cast does not close the app when no Cast media plays (Twitch and YouTube are not Cast media). */
+    disableIdleTimeout?: boolean
     playbackConfig?: PlaybackConfig
   }
 

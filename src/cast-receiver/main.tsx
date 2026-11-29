@@ -79,6 +79,9 @@ function startOnTv(): void {
   const options = new framework.CastReceiverOptions()
   options.customNamespaces = { [CAST_NAMESPACE]: framework.system.MessageType.JSON }
   options.useShakaForHls = true
+  // Twitch and YouTube are not Cast media, so Cast's own idle close would end a playing embed; the TV closes itself
+  // instead when idle (idle.ts, TvApp).
+  options.disableIdleTimeout = true
   context.start(options)
 }
 
