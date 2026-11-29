@@ -7,7 +7,7 @@ const stream = (id: string): CastStream => ({ id, name: id.toUpperCase(), url: `
 function fakeEmbed() {
   let sample: EngineSample | null = null
   const errors = new Set<(reason: FailReason | null) => void>()
-  const load = vi.fn(async (_channel: CastChannel) => {})
+  const load = vi.fn<(channel: CastChannel) => Promise<void>>(async () => {})
   const stop = vi.fn()
   const control = vi.fn()
   const engine: PlayEngine = {
