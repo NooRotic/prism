@@ -8,7 +8,7 @@ what a banner drawn over the picture does. It is not product code and no build i
 | File | What it is |
 |---|---|
 | `site/index.html` | The TV side: the Cast receiver page. Runs the tests and logs everything. |
-| `site/sender.html` | The sender: casts the lab, starts tests, collects the TV's log. |
+| `site/sender.html` | The sender: casts the lab, starts tests, collects the TV's log. With `?ns=prism` it is the remote of PRISM's own TV page instead (below). |
 | `upload.mjs` | Uploads both pages to the cast host. |
 
 ## Where it runs
@@ -44,6 +44,29 @@ page's thread.
 
 Reports come at 10, 30 and 60 s (and on ▼): where the focus is, what is drawn on top of the player, whether the player's
 frame counts as uncovered (IntersectionObserver v2, the check Twitch makes), and the player's own stats.
+
+## PRISM mode: the remote of PRISM's own TV page
+
+`sender.html?ns=prism&app=<staging app id>` stops being the lab's sender and becomes a stand-in for the cast view that
+phase 2 builds: it casts **PRISM's TV page** (the staging copy that `node tools/deploy-cast.mjs --staging` uploads, at
+`/staging/tv/`) and speaks PRISM's own namespace, `urn:x-cast:tv.nooroticx.prism`, with the version 1 messages of
+`src/lib/cast/messages.ts`. Without `app=` it warns, because the lab app would start the lab page, which does not speak
+them.
+
+| Control | Sends |
+|---|---|
+| ▲ ▼ ◀ ▶ OK Back Guide | `{ type: 'key', key: 'up' }` and so on: the remote's keys, as the cast view's remote panel will |
+| Play, Pause | `{ type: 'control', action: 'play' }` / `'pause'` |
+| Watch the first channel | `{ type: 'watch', channel: { kind: 'twitch', login, name, logo: null } }` for the first Twitch channel typed |
+| Send lists | `{ type: 'lists', twitchLive: [...] }` with every channel typed, so ▲ ▼ on a Twitch channel go through them |
+
+A login goes in lower case (the TV refuses anything else); the name stays as typed. The log shows each message sent
+(`->`) and everything the TV says (`<-`: `caps` on connect, then `now` whenever something changes), as JSON without the
+version. The lab's tests and their fields are hidden in this mode.
+
+To see the TV take the same messages without a TV, open `http://localhost:5000/cast/tv/index.html?dev` and pass them
+to `window.prismTvSend(...)` in the console, with `v: 1` added. The stand-in pretends a phone cast a stream 3 s after the
+page opens, so send them after that.
 
 ## Without a TV
 
