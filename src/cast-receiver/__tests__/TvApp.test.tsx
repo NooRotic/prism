@@ -2,7 +2,7 @@ import { Resvg } from '@resvg/resvg-js'
 import { act, render, screen, within } from '@testing-library/react'
 import jsQR from 'jsqr'
 import { shareUrl } from '../../lib/cast/qrCode'
-import type { CastLoadData, CastStream, ContextMessage, NowMessage } from '../../lib/cast/messages'
+import type { CastLoadData, CastStream, ContextMessage, FailReason, NowMessage } from '../../lib/cast/messages'
 import type { CastEngine, EngineReport, EngineSample } from '../../lib/cast/tuner'
 import { loadStreamSnapshot, refreshStreamSnapshot, type StreamEntry, type StreamSnapshot } from '../../lib/streamsApi'
 import { fetchTvSettings } from '../../lib/tvSettingsApi'
@@ -25,16 +25,17 @@ let reportCalls: number
 let loads: CastStream[]
 let senderLoad: (stream: CastStream, data: CastLoadData | null) => void
 let sendContext: (message: ContextMessage) => void
-let engineError: () => void
+let engineError: (reason: FailReason | null) => void
 let sent: NowMessage[]
 const leave = vi.fn()
 
 const engine: CastEngine = {
   load: (stream) => {
-    loads.push(stream)
+    loads.push(stream as CastStream)
     return Promise.resolve()
   },
   stop: () => {},
+  control: () => {},
   sample: () => sample,
   report: () => {
     reportCalls += 1
@@ -322,7 +323,7 @@ describe('when it does not play', () => {
   it('says so at once on an error, and tunes it again on OK, OK', async () => {
     await playing()
     sample = null
-    act(() => engineError())
+    act(() => engineError(null))
     expect(screen.getByText(FAILED)).toBeInTheDocument()
     press('Enter')
     press('Enter')
@@ -334,7 +335,7 @@ describe('when it does not play', () => {
   it('steps aside for the names of a flip', async () => {
     await playing()
     sample = null
-    act(() => engineError())
+    act(() => engineError(null))
     press('ArrowDown')
     expect(screen.queryByText(FAILED)).toBeNull()
     expect(banner()).toHaveTextContent('Retro Films')
@@ -379,7 +380,7 @@ describe('the share card', () => {
   it('says a channel that is not working is not working', async () => {
     await playing()
     sample = null
-    act(() => engineError())
+    act(() => engineError(null))
     press('ArrowRight')
     expect(card()).toHaveTextContent('Not available right now')
   })
@@ -450,7 +451,7 @@ describe('the clock', () => {
     await playing()
     plays(6000)
     sample = null
-    act(() => engineError())
+    act(() => engineError(null))
     expect(clock()).toBeNull()
   })
 })
@@ -469,7 +470,7 @@ describe('the debug line', () => {
     await playing()
     report = { engine: 'shaka', step: 'ERROR 905' }
     sample = null
-    act(() => engineError())
+    act(() => engineError(null))
     wait(1000)
     expect(document.querySelector('.tv-message')).toHaveTextContent(/ERROR 905/)
   })

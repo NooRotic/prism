@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { PrismMark } from '../components/brand/PrismMark'
-import { fromEntry, type CastStream, type ContextMessage, type NowMessage, type TvState } from '../lib/cast/messages'
+import { entryId } from '../lib/cast/entries'
+import { channelId, fromEntry, isEmbed, type CastChannel, type ContextMessage, type NowMessage, type TvState } from '../lib/cast/messages'
 import { BACK_AGAIN_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEvent, type RemoteState } from '../lib/cast/remote'
 import { guideGroups, NO_LISTS, surfFor } from '../lib/cast/surf'
-import { createTuner, type CastEngine, type EngineReport } from '../lib/cast/tuner'
+import { createTuner, type CastEngine, type EngineReport, type PlayEngine } from '../lib/cast/tuner'
 import TvBanner from './TvBanner'
 import TvClock from './TvClock'
 import TvGuide from './TvGuide'
@@ -29,6 +30,18 @@ export interface TvAppProps {
   onContext(listener: (message: ContextMessage) => void): () => void
 }
 
+/** Twitch and YouTube are not played here until their players are given (Task 10): a load of one is refused. */
+function refusing(name: string): PlayEngine {
+  return {
+    load: () => Promise.reject(new Error(`no ${name} player yet`)),
+    stop: () => {},
+    sample: () => null,
+    report: () => ({ engine: name, step: null }),
+    onError: () => () => {},
+    control: () => {},
+  }
+}
+
 /** Whether a tick changed anything that shows, so the page is not drawn again four times a second for nothing. */
 function sameToSee(a: RemoteState, b: RemoteState): boolean {
   return a.pending === b.pending && a.card === b.card && a.guide?.key === b.guide?.key && a.guide?.id === b.guide?.id && a.guide?.group === b.guide?.group && a.guide?.row === b.guide?.row
@@ -36,7 +49,7 @@ function sameToSee(a: RemoteState, b: RemoteState): boolean {
 
 /** PRISM on the TV: the picture is Cast's player behind this; everything drawn over it, and the remote, is here. */
 export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps) {
-  const [tuner] = useState(() => createTuner(engine, () => performance.now()))
+  const [tuner] = useState(() => createTuner({ stream: engine, twitch: refusing('twitch'), youtube: refusing('youtube') }, () => performance.now()))
   const view = useSyncExternalStore(tuner.subscribe, tuner.view)
   const { list, refreshIfOld } = useChannelList()
   const [favorites, setFavorites] = useState<string[]>([])
@@ -44,7 +57,7 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
   const [hand, setHand] = useState(REMOTE_START)
   const [notice, setNotice] = useState<string | null>(null)
   /** The stream whose picture has just started: its name stays a moment. */
-  const [fresh, setFresh] = useState<CastStream | null>(null)
+  const [fresh, setFresh] = useState<CastChannel | null>(null)
   /** When the current channel was tuned, and how long its picture took to start. */
   const [timing, setTiming] = useState<{ tuneAt: number; startedInMs: number | null }>({ tuneAt: 0, startedInMs: null })
   /** What the player said last, and when. */
@@ -53,11 +66,11 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
 
   const context = useMemo<RemoteContext>(
     () => ({
-      surf: surfFor(view.stream, list, favorites, group, NO_LISTS).entries,
+      surf: surfFor(view.channel, list, favorites, group, NO_LISTS).entries,
       groups: guideGroups(list, favorites, NO_LISTS),
-      playingId: view.stream?.id ?? null,
+      playingId: view.channel ? entryId(view.channel) : null,
       retry: view.state === 'failed' || view.state === 'ended',
-      onAir: view.stream !== null,
+      onAir: view.channel !== null,
     }),
     [list, favorites, group, view],
   )
@@ -162,10 +175,10 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       sendNow({
         v: 1,
         type: 'now',
-        id: last.stream?.id ?? null,
-        name: last.stream?.name ?? '',
+        id: last.channel ? channelId(last.channel) : null,
+        name: last.channel?.name ?? '',
         state: last.state,
-        kind: last.stream?.kind ?? 'hls',
+        kind: last.channel?.kind ?? 'hls',
         login: null,
         reason: null,
         surf: null,
@@ -179,7 +192,7 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       last = tuner.view()
       tell()
       const at = performance.now()
-      if (last.stream !== before.stream) {
+      if (last.channel !== before.channel) {
         setTiming({ tuneAt: at, startedInMs: null })
         // The new channel's own first words, never the last one's: a tune made here is announced before the engine has started
         // it, so the engine would still answer for the channel before.
@@ -188,7 +201,7 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
       else if (last.state === 'playing') setTiming((t) => (t.startedInMs === null ? { ...t, startedInMs: at - t.tuneAt } : t))
       if (last.state === 'playing' && (before.state === 'tuning' || before.state === 'failed')) {
         if (timer) clearTimeout(timer)
-        setFresh(last.stream)
+        setFresh(last.channel)
         timer = setTimeout(() => setFresh(null), BANNER_MS)
       }
     })
@@ -198,7 +211,9 @@ export default function TvApp({ engine, sendNow, leave, onContext }: TvAppProps)
     }
   }, [tuner, sendNow, engine])
 
-  const { stream, state } = view
+  const { channel, state } = view
+  // Until the TV draws every kind (Task 10), its banner, card and messages are the streams'.
+  const stream = channel && !isEmbed(channel) ? channel : null
   const entryOf = (id: string | null) => (id === null ? null : (list?.streams.find((s) => s.id === id) ?? null))
   const groupOf = (id: string | null) => {
     const index = entryOf(id)?.groups[0]

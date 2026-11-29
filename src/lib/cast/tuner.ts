@@ -1,4 +1,4 @@
-import type { CastLoadData, CastStream, TvState } from './messages'
+import type { CastChannel, CastLoadData, CastStream, ChannelKind, FailReason, TvState } from './messages'
 
 export interface EngineSample {
   time: number
@@ -29,45 +29,72 @@ export interface EngineReport {
   /** Seconds behind the live edge (live streams only). */
   behindLive?: number
   dropped?: number
+  /** Frames a second, when the player says (Twitch does). */
+  fps?: number
+  /** Seconds long, for a recording or a video. */
+  duration?: number
 }
 
-/** The one thing that plays. It can be replaced without the rest of the TV page noticing. */
-export interface CastEngine {
+/** A player. Only one plays at a time; the tuner hands each channel to the one for its kind. */
+export interface PlayEngine {
   /** Rejects when the load is refused. */
-  load(stream: CastStream): Promise<void>
+  load(channel: CastChannel): Promise<void>
   stop(): void
-  /** The current stream's, or null while it has none: never the previous stream's. */
+  /** The current channel's, or null while it has none: never the previous channel's. */
   sample(): EngineSample | null
-  onError(listener: () => void): () => void
-  onSenderLoad(listener: (stream: CastStream, data: CastLoadData | null) => void): () => void
+  /** Why, when the player knows (offline, refused, blocked). */
+  onError(listener: (reason: FailReason | null) => void): () => void
   report(): EngineReport
+  control(action: 'play' | 'pause' | 'seek', value?: number): void
 }
+
+/** Cast's own player, for HLS and DASH: it also hears the loads a sender makes. */
+export interface CastEngine extends PlayEngine {
+  onSenderLoad(listener: (stream: CastStream, data: CastLoadData | null) => void): () => void
+}
+
+export interface Engines {
+  stream: CastEngine
+  twitch: PlayEngine
+  youtube: PlayEngine
+}
+
+export const engineFor = (kind: ChannelKind): keyof Engines => (kind === 'twitch' || kind === 'twitch-vod' ? 'twitch' : kind === 'youtube' ? 'youtube' : 'stream')
 
 export interface TunerView {
-  stream: CastStream | null
+  channel: CastChannel | null
   state: TvState
+  /** Why it is not playing, when the player said. */
+  reason: FailReason | null
 }
 
 export interface Tuner {
-  tune(stream: CastStream): void
+  tune(channel: CastChannel): void
   /** A load the sender made: already on its way, only watched. */
   adopt(stream: CastStream): void
+  control(action: 'play' | 'pause' | 'seek', value?: number): void
   tick(now: number): void
   view(): TunerView
   subscribe(listener: () => void): () => void
 }
 
-const FAIL_AFTER_MS = 20_000
+export const FAIL_AFTER_MS = 20_000
+/** Twitch and YouTube: a new Twitch player took up to 11 s on the Gen 5, and an ad may come first. */
+export const EMBED_FAIL_AFTER_MS = 60_000
 const BUFFERING_AFTER_MS = 1_000
 const MOVED_S = 0.05
 /** A step forward this much longer than the time that passed is a jump (to the live edge, or after a sliding window), not play. */
 const JUMP_S = 1
 
-/** Watches whether what was tuned really plays. What counts is the picture's clock moving, not what the player reports. */
-export function createTuner(engine: CastEngine, now: () => number): Tuner {
-  let current: TunerView = { stream: null, state: 'idle' }
+/**
+ * Watches whether what was tuned really plays. What counts is the picture's clock moving, not what the player reports. It
+ * holds three players and only one is live: moving to another kind stops the old one first.
+ */
+export function createTuner(engines: Engines, now: () => number): Tuner {
+  let current: TunerView = { channel: null, state: 'idle', reason: null }
   // Each tune has a number; an answer from an older one is ignored.
   let tune = 0
+  let live: keyof Engines = 'stream'
   let lastTime: number | null = null
   let lastSampleAt = 0
   let lastMoveAt = 0
@@ -75,20 +102,29 @@ export function createTuner(engine: CastEngine, now: () => number): Tuner {
   const listeners = new Set<() => void>()
 
   function set(next: TunerView): void {
-    if (next.stream === current.stream && next.state === current.state) return
+    if (next.channel === current.channel && next.state === current.state && next.reason === current.reason) return
     current = next
     for (const listener of [...listeners]) listener()
   }
-  const setState = (state: TvState) => set({ stream: current.stream, state })
+  const setState = (state: TvState, reason: FailReason | null = null) => set({ channel: current.channel, state, reason })
 
-  function begin(stream: CastStream): number {
+  /** The player for this kind becomes the live one; the one before is stopped (it may say STOPPED: that is ours, not news). */
+  function handTo(kind: keyof Engines): void {
+    if (kind === live) return
+    engines[live].stop()
+    live = kind
+  }
+
+  function begin(channel: CastChannel): number {
     tune += 1
     lastTime = null
     lastMoveAt = now()
     started = false
-    set({ stream, state: 'tuning' })
+    set({ channel, state: 'tuning', reason: null })
     return tune
   }
+
+  const failAfter = () => (live === 'stream' ? FAIL_AFTER_MS : EMBED_FAIL_AFTER_MS)
 
   /** Whether the picture's clock went on as it does when playing. Keeps what it saw for the next look. */
   function playedOn(sample: EngineSample | null, at: number): boolean {
@@ -103,26 +139,33 @@ export function createTuner(engine: CastEngine, now: () => number): Tuner {
     return forward > MOVED_S && forward <= most
   }
 
-  engine.onError(() => {
-    if (current.stream) setState('failed')
-  })
+  for (const kind of ['stream', 'twitch', 'youtube'] as const) {
+    engines[kind].onError((reason) => {
+      if (kind === live && current.channel) setState('failed', reason)
+    })
+  }
 
   return {
-    tune(stream) {
-      const mine = begin(stream)
-      engine.load(stream).catch(() => {
+    tune(channel) {
+      handTo(engineFor(channel.kind))
+      const mine = begin(channel)
+      engines[live].load(channel).catch(() => {
         if (mine === tune) setState('failed')
       })
     },
     adopt(stream) {
+      handTo('stream')
       begin(stream)
     },
+    control(action, value) {
+      if (current.channel) engines[live].control(action, value)
+    },
     tick(at) {
-      if (!current.stream) return
-      const sample = engine.sample()
+      if (!current.channel) return
+      const sample = engines[live].sample()
       if (sample?.stopped) {
         tune += 1 // a load that was still on its way has nothing more to say
-        return set({ stream: null, state: 'idle' })
+        return set({ channel: null, state: 'idle', reason: null })
       }
       if (sample?.ended) return setState('ended')
       if (sample?.paused) {
@@ -140,7 +183,7 @@ export function createTuner(engine: CastEngine, now: () => number): Tuner {
       }
       if (current.state === 'failed') return
       const still = at - lastMoveAt
-      if (still >= FAIL_AFTER_MS) setState('failed')
+      if (still >= failAfter()) setState('failed')
       else if (!started) setState('tuning')
       else setState(still >= BUFFERING_AFTER_MS ? 'buffering' : 'playing')
     },

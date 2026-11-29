@@ -9,6 +9,8 @@ declare namespace cast.framework {
     setMessageInterceptor<T>(type: string, interceptor: (data: T) => unknown): void
     load(request: messages.LoadRequestData): Promise<void>
     stop(): void
+    play(): void
+    pause(): void
     seek(seconds: number): void
     getPlayerState(): string
     getLiveSeekableRange(): { start?: number; end?: number } | null

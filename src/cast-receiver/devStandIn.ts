@@ -27,6 +27,7 @@ export async function devProps(): Promise<TvAppProps> {
         ? { engine: 'stand-in', step: startedAt === 0 ? null : 'PLAYER_LOADING' }
         : { engine: 'stand-in', step: 'PLAYING', width: 1920, height: 1080, bitrate: 6.2e6, bandwidth: 4.1e7, buffered: 8.4, behindLive: 4.1, dropped: 0 },
     onError: () => () => {},
+    control: () => {},
     onSenderLoad: (listener) => {
       senderLoad = listener
       return () => {}

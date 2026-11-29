@@ -1,15 +1,36 @@
-import type { CastStream } from '../messages'
-import { createTuner, type CastEngine, type EngineSample } from '../tuner'
+import type { CastChannel, CastStream, FailReason } from '../messages'
+import { createTuner, EMBED_FAIL_AFTER_MS, FAIL_AFTER_MS, type CastEngine, type EngineSample, type PlayEngine } from '../tuner'
 
 const stream = (id: string): CastStream => ({ id, name: id.toUpperCase(), url: `https://h.test/${id}.m3u8`, kind: 'hls', live: true, logo: null })
+
+/** A Twitch or YouTube player that loads at once and moves only when told. */
+function fakeEmbed() {
+  let sample: EngineSample | null = null
+  const errors = new Set<(reason: FailReason | null) => void>()
+  const load = vi.fn(async (_channel: CastChannel) => {})
+  const stop = vi.fn()
+  const control = vi.fn()
+  const engine: PlayEngine = {
+    load,
+    stop,
+    sample: () => sample,
+    report: () => ({ engine: 'embed', step: null }),
+    onError: (l) => {
+      errors.add(l)
+      return () => errors.delete(l)
+    },
+    control,
+  }
+  return { engine, load, stop, control, set: (next: EngineSample | null) => (sample = next), fail: (reason: FailReason | null) => errors.forEach((l) => l(reason)) }
+}
 
 function setup() {
   let clock = 0
   let sample: EngineSample | null = null
-  const errors = new Set<() => void>()
+  const errors = new Set<(reason: FailReason | null) => void>()
   const loads: { stream: CastStream; reject: (e: unknown) => void }[] = []
   const engine: CastEngine = {
-    load: (s) => new Promise((_, reject) => loads.push({ stream: s, reject })),
+    load: (s) => new Promise((_, reject) => loads.push({ stream: s as CastStream, reject })),
     stop: vi.fn(),
     sample: () => sample,
     report: () => ({ engine: 'test', step: null }),
@@ -18,19 +39,20 @@ function setup() {
       return () => errors.delete(l)
     },
     onSenderLoad: () => () => {},
+    control: vi.fn(),
   }
-  const tuner = createTuner(engine, () => clock)
+  const tuner = createTuner({ stream: engine, twitch: fakeEmbed().engine, youtube: fakeEmbed().engine }, () => clock)
   const at = (ms: number, time: number | null, more: Partial<EngineSample> = {}) => {
     clock = ms
     sample = time === null ? null : { time, paused: false, ended: false, stopped: false, ...more }
     tuner.tick(ms)
     return tuner.view().state
   }
-  return { tuner, loads, at, error: () => errors.forEach((l) => l()) }
+  return { tuner, loads, at, error: () => errors.forEach((l) => l(null)) }
 }
 
 it('starts with nothing', () => {
-  expect(setup().tuner.view()).toEqual({ stream: null, state: 'idle' })
+  expect(setup().tuner.view()).toEqual({ channel: null, state: 'idle', reason: null })
 })
 
 it('tunes, then plays once the picture moves', () => {
@@ -133,7 +155,7 @@ it('says when a recording has ended, and when playing was stopped', () => {
   expect(at(90_000, 2, { ended: true })).toBe('ended')
   tuner.tune(stream('b'))
   expect(at(91_000, 0, { stopped: true })).toBe('idle')
-  expect(tuner.view().stream).toBeNull()
+  expect(tuner.view().channel).toBeNull()
 })
 
 it('a stop while it is loading is a stop, whatever becomes of the load', async () => {
@@ -143,7 +165,7 @@ it('a stop while it is loading is a stop, whatever becomes of the load', async (
   loads[0].reject('load_cancelled')
   await Promise.resolve()
   await Promise.resolve()
-  expect(tuner.view()).toEqual({ stream: null, state: 'idle' })
+  expect(tuner.view()).toEqual({ channel: null, state: 'idle', reason: null })
 })
 
 it('fails at once on an error or a refused load', async () => {
@@ -167,7 +189,7 @@ it('ignores the old channel’s late failure', async () => {
   loads[0].reject(new Error('late'))
   await Promise.resolve()
   await Promise.resolve()
-  expect(tuner.view()).toEqual({ stream: stream('b'), state: 'tuning' })
+  expect(tuner.view()).toEqual({ channel: stream('b'), state: 'tuning', reason: null })
 })
 
 it('starts each tune afresh: the last one’s movement does not count', () => {
@@ -199,4 +221,103 @@ it('tells listeners once per change', () => {
   off()
   at(5000, 3)
   expect(seen).toEqual(['tuning', 'playing'])
+})
+
+describe('one tuner over three players', () => {
+  const TWITCH = (login: string): CastChannel => ({ kind: 'twitch', login, name: login, logo: null })
+  const YT = (videoId: string): CastChannel => ({ kind: 'youtube', videoId, name: videoId, live: false, logo: null, at: 0 })
+
+  function three() {
+    let clock = 0
+    let streamSample: EngineSample | null = null
+    const stream: CastEngine = {
+      load: vi.fn(async () => {}),
+      stop: vi.fn(),
+      sample: () => streamSample,
+      report: () => ({ engine: 'shaka', step: null }),
+      onError: () => () => {},
+      onSenderLoad: () => () => {},
+      control: vi.fn(),
+    }
+    const twitch = fakeEmbed()
+    const youtube = fakeEmbed()
+    const tuner = createTuner({ stream, twitch: twitch.engine, youtube: youtube.engine }, () => clock)
+    const tick = (ms: number) => {
+      clock = ms
+      tuner.tick(ms)
+      return tuner.view()
+    }
+    return { tuner, stream, twitch, youtube, tick, streamSays: (s: EngineSample | null) => (streamSample = s) }
+  }
+
+  it('stops the old player and starts the new one when the kind changes', async () => {
+    const t = three()
+    t.tuner.tune(stream('news'))
+    t.tuner.tune(TWITCH('vio'))
+    expect(t.stream.stop).toHaveBeenCalledTimes(1)
+    expect(t.twitch.load).toHaveBeenCalledWith(TWITCH('vio'))
+  })
+
+  it('keeps one player when the kind stays the same', () => {
+    const t = three()
+    t.tuner.tune(TWITCH('audrareins'))
+    t.tuner.tune(TWITCH('denims'))
+    expect(t.twitch.stop).not.toHaveBeenCalled()
+    expect(t.twitch.load).toHaveBeenCalledTimes(2)
+  })
+
+  it('never shows the start screen for a stop it made itself (Cast says STOPPED on a hand-over)', () => {
+    const t = three()
+    t.tuner.tune(stream('news'))
+    t.tuner.tune(TWITCH('vio'))
+    t.streamSays({ time: 0, paused: false, ended: false, stopped: true })
+    expect(t.tick(250).channel).toEqual(TWITCH('vio'))
+  })
+
+  it('keeps the reason a player gives, and clears it on the next tune', () => {
+    const t = three()
+    t.tuner.tune(TWITCH('hasanabi'))
+    t.twitch.fail('offline')
+    expect(t.tuner.view()).toMatchObject({ state: 'failed', reason: 'offline' })
+    t.tuner.tune(TWITCH('vio'))
+    expect(t.tuner.view()).toMatchObject({ state: 'tuning', reason: null })
+  })
+
+  it('ignores an error from a player that is no longer the one playing', () => {
+    const t = three()
+    t.tuner.tune(TWITCH('vio'))
+    t.tuner.tune(stream('news'))
+    t.twitch.fail('offline')
+    expect(t.tuner.view().state).toBe('tuning')
+  })
+
+  it('gives Twitch and YouTube 60 s to start, and streams 20 s', () => {
+    expect([FAIL_AFTER_MS, EMBED_FAIL_AFTER_MS]).toEqual([20_000, 60_000])
+    const s = three()
+    s.tuner.tune(stream('news'))
+    expect(s.tick(20_000).state).toBe('failed')
+    const t = three()
+    t.tuner.tune(TWITCH('vio'))
+    expect(t.tick(59_000).state).toBe('tuning')
+    expect(t.tick(60_000).state).toBe('failed')
+  })
+
+  it('sends play, pause and seek to the player that plays', () => {
+    const t = three()
+    t.tuner.tune(YT('aqz-KE-bpKQ'))
+    t.tuner.control('seek', 90)
+    t.tuner.control('pause')
+    expect(t.youtube.control).toHaveBeenCalledWith('seek', 90)
+    expect(t.youtube.control).toHaveBeenCalledWith('pause', undefined)
+    expect(t.twitch.control).not.toHaveBeenCalled()
+  })
+
+  it('plays once the embed\'s clock moves', () => {
+    const t = three()
+    t.tuner.tune(TWITCH('vio'))
+    t.twitch.set({ time: 10, paused: false, ended: false, stopped: false })
+    t.tick(250)
+    t.twitch.set({ time: 10.3, paused: false, ended: false, stopped: false })
+    expect(t.tick(500).state).toBe('playing')
+  })
 })
