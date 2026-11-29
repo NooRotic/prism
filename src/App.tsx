@@ -17,6 +17,7 @@ import { usePageView } from './hooks/usePageView'
 import { STORAGE_KEYS } from './config/storageKeys'
 import { isPlayerPagePath } from './lib/routes'
 
+import CastLists from './components/cast/CastLists'
 import CastProvider from './components/cast/CastProvider'
 import AppRoutes from './AppRoutes'
 
@@ -75,6 +76,7 @@ function AppLayout() {
 
   return (
     <CastProvider>
+    <CastLists />
     <FloatingVideoProvider>
       <div className="min-h-screen bg-[var(--bg)] text-[var(--text-primary)]">
         {/* Frozen on player pages: an animating full-viewport canvas stops
