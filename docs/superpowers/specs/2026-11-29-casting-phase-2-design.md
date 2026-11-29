@@ -1,6 +1,6 @@
 # Casting PRISM, phase 2: Twitch and YouTube on the TV, and the cast view
 
-Status: 2026-11-29, builder check done, waiting for the owner's approval. Builds on `2026-11-25-casting-phase-1-design.md` and
+Status: approved by the owner 2026-11-29, after the builder check. Built in three pieces, each with its own plan. Builds on `2026-11-25-casting-phase-1-design.md` and
 `2026-11-25-casting-tv-look-design.md`; what the TV can do was measured with the cast lab (`tools/cast-lab/FINDINGS.md`,
 PR #141).
 
