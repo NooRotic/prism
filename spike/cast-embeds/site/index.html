@@ -18,6 +18,7 @@
   #now { position: fixed; left: 2vw; top: calc(4vh + 36vw + 2vh); width: 64vw; z-index: 1; font-size: 2.6vh; }
   #arm { font-size: 4.2vh; color: #39ff14; }
   #help { color: #9aa0b5; margin-top: .6vh; }
+  #lastkey { color: #39ff14; margin-top: .8vh; font-size: 3.4vh; }
   #panel { position: fixed; left: 68vw; top: 4vh; bottom: 4vh; width: 30vw; z-index: 1; overflow: hidden; font-size: 1.9vh; }
   h1 { margin: 0 0 1vh; font-size: 2.6vh; color: #39ff14; }
   ol { margin: 0; padding: 0; list-style: none; }
@@ -32,14 +33,15 @@
 <div id="now">
   <div id="arm">Starting…</div>
   <div id="help">◀ ▶ next test · OK sound + play · ▲ take the keys back · ▼ report now · Back twice to leave</div>
+  <div id="lastkey"></div>
 </div>
 <div id="panel"><h1>PRISM lab</h1><ol id="log"></ol></div>
 <script>
 (function () {
   var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
   var HOST = location.hostname
-  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear']
-  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
+  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear', 'twitch-above']
+  var LABEL = { 'twitch-sdk': 'Twitch, Embed SDK', 'twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-above': 'Twitch, Embed SDK, player above Cast touch layer', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
   var YT_STATE = { '-1': 'unstarted', 0: 'ended', 1: 'PLAYING', 2: 'paused', 3: 'buffering', 5: 'cued' }
   var YT_ERR = { 2: 'bad id', 5: 'HTML5 player error', 100: 'not found or private', 101: 'embedding not allowed', 150: 'embedding not allowed', 153: 'no referrer / player config' }
   var query = new URLSearchParams(location.search)
@@ -96,12 +98,14 @@
     if (current) current.timers.forEach(clearTimeout)
     current = null
     stage.innerHTML = ''
+    stage.style.zIndex = ''
     touchLayer(false)
   }
 
   // Twitch will not start a player it thinks is covered, and the Gen 5 log shows Cast's own touch layer (an element
-  // CAF adds even on a TV with no touch) holding the focus. These say what sits on top of the player, and test 5
-  // hides that layer to see whether Twitch then plays.
+  // CAF adds even on a TV with no touch) holding the focus. These say what sits on top of the player. Test 5 hides
+  // that layer (Twitch then plays, but the focus falls to body); test 6 leaves it, and its focus, in place and
+  // stacks the player above it instead.
   function describe(el) {
     if (!el) return 'nothing'
     return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className ? '.' + el.className.split(' ')[0] : '')
@@ -159,6 +163,7 @@
     var me = { arm: arm, t0: now(), seen: {}, timers: [], api: {} }
     current = me
     document.getElementById('arm').textContent = (armIndex + 1) + '/' + ARMS.length + '  ' + LABEL[arm]
+    document.getElementById('lastkey').textContent = 'Press ▼ now: no key has reached the page in this test yet'
     var at = function () { return (now() - me.t0) + ' ms' }
     var once = function (name, extra) {
       if (me !== current || me.seen[name]) return
@@ -177,8 +182,10 @@
     }
     log('arm', '▶ ' + LABEL[arm] + (arm.indexOf('twitch') === 0 ? ' · ' + settings.channel : ' · ' + (arm === 'youtube-live' ? settings.live : settings.video)))
 
-    if (arm === 'twitch-sdk' || arm === 'twitch-clear') {
+    if (arm === 'twitch-sdk' || arm === 'twitch-clear' || arm === 'twitch-above') {
       if (arm === 'twitch-clear') touchLayer(true)
+      // touch-controls is position fixed, z-index 1000000, in the page's root stacking context: a higher z wins.
+      if (arm === 'twitch-above') { stage.style.zIndex = '2147483647'; log('info', 'player raised above the touch layer · now on top of the player: ' + topAt() + ' · focus ' + focusName()) }
       twitchReady().then(function () {
         if (me !== current) return
         once('SDK loaded')
@@ -237,6 +244,7 @@
 
     me.timers.push(setTimeout(function () { if (me === current) report('10 s') }, 10000))
     me.timers.push(setTimeout(function () { if (me === current) report('30 s') }, 30000))
+    me.timers.push(setTimeout(function () { if (me === current) report('60 s') }, 60000))
   }
 
   function safe(fn) { try { var v = fn(); return v === undefined ? '-' : v } catch (e) { return 'n/a' } }
@@ -293,6 +301,7 @@
       // As in the key test: a claimed Back is claimed on its keyup too, or the device may still act on it.
       if (e.type !== 'keydown') { if (isBack && !passBack) { e.preventDefault(); e.stopPropagation() } return }
       log('key', 'key="' + e.key + '" keyCode=' + e.keyCode + ' via ' + where + ', focus ' + focusName())
+      document.getElementById('lastkey').textContent = 'Key reached the page: ' + e.key + ' (focus ' + focusName() + ')'
       if (isBack) {
         passBack = e.timeStamp - lastBack < 3000
         lastBack = e.timeStamp
