@@ -46,17 +46,17 @@ export function listFiles(dir, base = '') {
   })
 }
 
-/** Plans the upload and, with go, does it. A dry run (the default) uploads nothing. */
-export async function deployCast({ ssh, files, baseDir, go = false, env = process.env, envFileText = '', log = console.log, upload = sftpUpload }) {
+/** Plans the upload and, with go, does it. A dry run (the default) uploads nothing. `remoteDir`: PRISM/casting, or the staging copy's folder. */
+export async function deployCast({ ssh, files, baseDir, remoteDir = REMOTE_DIR, go = false, env = process.env, envFileText = '', log = console.log, upload = sftpUpload }) {
   validateConfig({ ssh })
-  const plan = planCastUpload(files)
+  const plan = planCastUpload(files, remoteDir)
   for (const file of plan.files) log(`  ${file.remote}`)
   if (!go) {
-    log(`DRY RUN: ${plan.files.length} files would go to ${ssh.user}@${ssh.host}:${REMOTE_DIR}. Pass --go to upload.`)
+    log(`DRY RUN: ${plan.files.length} files would go to ${ssh.user}@${ssh.host}:${remoteDir}. Pass --go to upload.`)
     return
   }
   const password = passwordFrom(env, envFileText)
   if (!password) throw new Error('IONOS_SSH_PASSWORD is not set (in the environment or in .env)')
   await upload({ host: ssh.host, port: ssh.port || 22, user: ssh.user, password, plan, baseDir, hostKeys: ssh.hostKeySha256, log })
-  log(`UPLOADED ${plan.files.length} files to ${REMOTE_DIR}`)
+  log(`UPLOADED ${plan.files.length} files to ${remoteDir}`)
 }
