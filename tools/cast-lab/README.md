@@ -15,6 +15,11 @@ what a banner drawn over the picture does. It is not product code and no build i
 
 - **TV page:** `https://prism-cast.nooroticx.tv/lab/`, the receiver address of the Cast app **PRISM-Lab (`01B82321`)**.
   The app is unpublished, so only the account's registered test devices can run it.
+- **The lab app also runs staging.** A Cast app opens one address, and since 2026-11-30 PRISM-Lab's is set, in the Cast
+  console, to whichever of the two is being tried: `https://prism-cast.nooroticx.tv/lab/` for a lab run, or
+  `https://prism-cast.nooroticx.tv/staging/tv/` for PRISM's staging TV page (PRISM mode, below). A change can take about
+  15 minutes to reach the TV (restart the TV if it does not). The lab page logs everything and PRISM's page shows its
+  guide and ring, so which one opened is plain at a glance.
 - **Sender:** `https://prism-cast.nooroticx.tv/lab/sender.html` in Chrome, on the same Wi-Fi as the TV. `?app=<id>`
   points it at another Cast app.
 
@@ -47,7 +52,8 @@ frame counts as uncovered (IntersectionObserver v2, the check Twitch makes), and
 
 ## PRISM mode: the remote of PRISM's own TV page
 
-`sender.html?ns=prism&app=<staging app id>` stops being the lab's sender and becomes a stand-in for the cast view that
+`sender.html?ns=prism&app=<staging app id>` (with PRISM-Lab pointed at staging: `sender.html?ns=prism&app=01B82321`)
+stops being the lab's sender and becomes a stand-in for the cast view that
 phase 2 builds: it casts **PRISM's TV page** (the staging copy that `node tools/deploy-cast.mjs --staging` uploads, at
 `/staging/tv/`) and speaks PRISM's own namespace, `urn:x-cast:tv.nooroticx.prism`, with the version 1 messages of
 `src/lib/cast/messages.ts`. Without `app=` it warns, because the lab app would start the lab page, which does not speak
