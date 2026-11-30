@@ -15,7 +15,16 @@ describe('planCastUpload', () => {
   })
 
   it('makes parent folders before their children, and never the folders above its own', () => {
-    expect(planCastUpload(FILES).dirs).toEqual(['PRISM/casting/assets', 'PRISM/casting/tv', 'PRISM/casting/assets/deep'])
+    expect(planCastUpload(FILES).dirs).toEqual(['PRISM/casting', 'PRISM/casting/assets', 'PRISM/casting/tv', 'PRISM/casting/assets/deep'])
+  })
+
+  it('makes its own folder first, so a new staging copy has somewhere to go (none above it)', () => {
+    expect(planCastUpload(FILES, 'PRISM/casting/staging').dirs).toEqual([
+      'PRISM/casting/staging',
+      'PRISM/casting/staging/assets',
+      'PRISM/casting/staging/tv',
+      'PRISM/casting/staging/assets/deep',
+    ])
   })
 
   it.each(['.env', 'assets/.env.local', 'assets/a.js.map', '../x.js', 'assets/../../x.js', '/etc/x', 'C:/x.js'])('refuses %s', (bad) => {

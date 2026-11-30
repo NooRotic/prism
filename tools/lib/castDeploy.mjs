@@ -19,14 +19,16 @@ function assertShippable(path) {
 const PAGES = ['tv/index.html', 'index.html']
 
 /**
- * Folders parents first, then the files, with the two pages last (the TV page, then the help page): a page names the other
+ * Folders parents first (its own folder first of all), then the files, with the two pages last (the TV page, then the help page): a page names the other
  * files, so it goes up when they are all there.
  */
 export function planCastUpload(files, remoteDir = REMOTE_DIR) {
   const paths = files.map((file) => file.split('\\').join('/'))
   paths.forEach(assertShippable)
   for (const page of PAGES) if (!paths.includes(page)) throw new Error(`the build has no ${page}`)
-  const dirs = new Set()
+  // Its own folder too (a new staging copy has none yet; PRISM/casting is already there), never one above it: a mistyped
+  // folder fails instead of growing a new tree.
+  const dirs = new Set([remoteDir])
   for (const path of paths) {
     for (let dir = posix.dirname(path); dir !== '.'; dir = posix.dirname(dir)) dirs.add(posix.join(remoteDir, dir))
   }
