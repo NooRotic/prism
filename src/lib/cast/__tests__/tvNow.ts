@@ -14,5 +14,6 @@ export const tvNow = (id: string | null, name: string, state: Now['state'], more
   quality: null,
   at: null,
   duration: null,
+  ui: null,
   ...more,
 })

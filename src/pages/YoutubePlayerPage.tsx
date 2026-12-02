@@ -22,6 +22,7 @@ import { useFloatingPageSource, useFloatingVideo } from '../components/chat/floa
 import CastPanel, { CastEndedPanel } from '../components/cast/CastPanel'
 import CastThisLine from '../components/cast/CastThisLine'
 import { useOnTv } from '../components/cast/useOnTv'
+import { parseChapters } from '../lib/cast/chapters'
 import { safeLogo, type EmbedChannel } from '../lib/cast/messages'
 import VideoPopoutBar from '../components/chat/VideoPopoutBar'
 import PlayerHost from '../components/player/PlayerHost'
@@ -176,7 +177,9 @@ export default function YoutubePlayerPage() {
     if (!videoId) return null
     const live = data?.live.state === 'live'
     const at = live ? 0 : Math.floor(currentYoutubeTime() ?? 0)
-    return { kind: 'youtube', videoId, name: data?.title ?? videoId, live, logo: safeLogo(data?.thumbnail), at }
+    // The description's chapters go along: the TV marks them on its player bar, and the cast panel names the one playing.
+    const markers = parseChapters(data?.description ?? '')
+    return { kind: 'youtube', videoId, name: data?.title ?? videoId, live, logo: safeLogo(data?.thumbnail), at, ...(markers.length > 0 ? { markers } : {}) }
   }
   const shown = tv.onTv ? <CastPanel refused={null} /> : tv.ended ? <CastEndedPanel onPlayHere={tv.playHere} /> : playerOrLoading
   const castLine = <CastThisLine kind="youtube" pick={pick} onSent={tv.sent} />

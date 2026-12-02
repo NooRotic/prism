@@ -109,7 +109,7 @@ const live = (over: Partial<VideoPageData> = {}) =>
 const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {} } satisfies CastApi
 
 describe('YoutubePlayerPage while casting', () => {
-  it.each([true, false])('says above the player that YouTube comes later (live: %s)', (isLive) => {
+  it.each([true, false])('says above the player what the TV plays (live: %s)', (isLive) => {
     if (isLive) live()
     render(
       <CastContext value={CASTING}>
@@ -123,6 +123,37 @@ describe('YoutubePlayerPage while casting', () => {
     const line = screen.getByText('Your TV is playing News One.')
     expect(before(line, screen.getByTestId('player'))).toBe(true)
     expect(line.closest('[data-testid="chat-dock"], .aspect-video')).toBeNull()
+  })
+
+  const page = (cast: CastApi) => (
+    <CastContext value={cast}>
+      <MemoryRouter initialEntries={['/youtube/abcdefghijk']}>
+        <Routes>
+          <Route path="/youtube/:videoId" element={<YoutubePlayerPage />} />
+        </Routes>
+      </MemoryRouter>
+    </CastContext>
+  )
+  const TV_KINDS: CastApi['tvKinds'] = ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube']
+
+  it('puts this video on the TV with its chapters, and shows the cast panel where the player was', () => {
+    vi.mocked(useVideoPage).mockReturnValue({ status: 'ready', data: data({ description: 'Intro\n0:00 Start\n1:30 Part one\n12:05 Part two' }) })
+    const watch = vi.fn()
+    render(page({ ...CASTING, watch, tvKinds: TV_KINDS }))
+    fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+    expect(watch).toHaveBeenCalledWith({
+      kind: 'youtube', videoId: 'abcdefghijk', name: 'A title', live: false, logo: null, at: 0,
+      markers: [{ at: 0, title: 'Start' }, { at: 90, title: 'Part one' }, { at: 725, title: 'Part two' }],
+    })
+    expect(screen.queryByTestId('player')).toBeNull()
+    expect(screen.getByTestId('cast-panel')).toBeInTheDocument()
+  })
+
+  it('sends no chapters when the description has none', () => {
+    const watch = vi.fn()
+    render(page({ ...CASTING, watch, tvKinds: TV_KINDS }))
+    fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+    expect(watch.mock.calls[0][0]).not.toHaveProperty('markers')
   })
 })
 

@@ -2,7 +2,7 @@ import { STORAGE_KEYS } from '../../../config/storageKeys'
 import { resetFavoritesCache, setFavorite } from '../../favorites'
 import { getPlaybackSnapshot } from '../../playbackLog'
 import { createCastSender } from '../castSender'
-import { CAST_NAMESPACE, type CastStream } from '../messages'
+import { CAST_NAMESPACE, type CastStream, type EmbedChannel } from '../messages'
 import { installFakeCast, type FakeCast } from './fakeCast'
 import { tvNow } from './tvNow'
 
@@ -448,6 +448,15 @@ describe('the phase 2 messages', () => {
     expect(sentTypes()).toEqual(['watch', 'key', 'control'])
     expect(fake.sendMessage).toHaveBeenCalledWith(CAST_NAMESPACE, { v: 1, type: 'watch', channel: TWITCH })
     expect(fake.sendMessage).toHaveBeenCalledWith(CAST_NAMESPACE, { v: 1, type: 'control', action: 'seek', value: 90 })
+  })
+
+  it('remembers the channel it sent, chapters and all, until the cast ends', async () => {
+    const sender = await connected()
+    const film: EmbedChannel = { kind: 'youtube', videoId: 'aqz-KE-bpKQ', name: 'Big Buck Bunny', live: false, logo: null, at: 0, markers: [{ at: 0, title: 'Start' }] }
+    sender.watch(film)
+    expect(sender.view().sent).toEqual(film)
+    fake.sessionEnded()
+    expect(sender.view().sent).toBeNull()
   })
 
   it('sends nothing while not connected', () => {

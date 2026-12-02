@@ -36,6 +36,8 @@ export interface CastView {
   endedBySelf: boolean
   /** The channel the TV was on when Stop was pressed here. */
   stoppedOn: string | null
+  /** What this tab last put on the TV with watch: its chapters are known only here (the TV does not send them back). */
+  sent: EmbedChannel | null
 }
 
 /** What to play on the TV, and the group the page was showing. */
@@ -65,7 +67,7 @@ export interface CastSender {
   subscribe(listener: () => void): () => void
 }
 
-export const NO_CAST: CastView = { available: false, connecting: false, rejoining: false, connected: false, device: null, now: null, tvKinds: null, endedBySelf: false, stoppedOn: null }
+export const NO_CAST: CastView = { available: false, connecting: false, rejoining: false, connected: false, device: null, now: null, tvKinds: null, endedBySelf: false, stoppedOn: null, sent: null }
 
 const SDK = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1'
 const FRAMEWORK_TRIES = 50
@@ -170,8 +172,8 @@ export function createCastSender(): CastSender {
       if (caps) return set({ tvKinds: caps.kinds })
       const message = parseNow(text)
       if (!message) return
-      const { kind, id, login, name, state, reason, surf, quality, at, duration } = message
-      set({ now: { kind, id, login, name, state, reason, surf, quality, at, duration } })
+      const { kind, id, login, name, state, reason, surf, quality, at, duration, ui } = message
+      set({ now: { kind, id, login, name, state, reason, surf, quality, at, duration, ui } })
       if (joining) endJoin(!ON_THE_TV.has(message.state))
     })
     unstar?.()
@@ -214,7 +216,7 @@ export function createCastSender(): CastSender {
     unstar?.()
     unstar = null
     markCasting(false)
-    if (had) set({ connected: false, device: null, now: null, tvKinds: null, endedBySelf: !byStop, stoppedOn: byStop ? view.stoppedOn : null })
+    if (had) set({ connected: false, device: null, now: null, tvKinds: null, endedBySelf: !byStop, stoppedOn: byStop ? view.stoppedOn : null, sent: null })
   }
 
   function init(): void {
@@ -344,6 +346,7 @@ export function createCastSender(): CastSender {
       offered = choice
     },
     watch(channel) {
+      if (session) set({ sent: channel })
       sendToTv({ v: 1, type: 'watch', channel })
     },
     sendLists(next) {
