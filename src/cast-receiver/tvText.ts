@@ -1,4 +1,4 @@
-import type { TvState } from '../lib/cast/messages'
+import type { ChannelKind, TvState } from '../lib/cast/messages'
 import type { EngineReport } from '../lib/cast/tuner'
 
 /** What the debug line is made from. It has no address in it, so the line cannot show one. */
@@ -9,7 +9,7 @@ export interface DebugInput {
   /** How long the start took, once the picture moved; null before. */
   startedInMs: number | null
   report: EngineReport
-  kind: 'hls' | 'dash'
+  kind: ChannelKind
   live: boolean
   /** The channel's place in what Up and Down go through, counting from 1. */
   place: { at: number; of: number } | null
@@ -99,3 +99,12 @@ export function clockParts(date: Date, locale?: string, timeZone?: string): Cloc
     minute: parts[minuteAt]?.value ?? '',
   }
 }
+
+/** The picture's quality for PRISM's panel: '1080p60', '720p', or null when the player gives no height. */
+export function qualityLabel(report: EngineReport): string | null {
+  if (!real(report.height) || report.height === 0) return null
+  return `${report.height}p${real(report.fps) && report.fps >= 45 ? '60' : ''}`
+}
+
+/** A position or a length: m:ss under an hour, h:mm:ss from one (shared with PRISM's cast panel). */
+export { clockTime } from '../lib/cast/chapters'

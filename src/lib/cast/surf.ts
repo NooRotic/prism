@@ -1,10 +1,27 @@
 import type { StreamEntry, StreamSnapshot } from '../streamsApi'
+import { fromStreamEntry, fromTwitchList, fromYoutubeList, type TvEntry } from './entries'
+import type { CastChannel, SurfListKey, TwitchListEntry, YoutubeListEntry } from './messages'
 
 export interface GuideGroup {
   /** What the group is, not where it is: the list can change while the guide is open. */
   key: string
   label: string
-  streams: StreamEntry[]
+  entries: TvEntry[]
+}
+
+/** The lists the computer sends for Twitch and YouTube. */
+export interface PushedLists {
+  twitchLive: TwitchListEntry[]
+  youtube: YoutubeListEntry[]
+}
+
+export const NO_LISTS: PushedLists = { twitchLive: [], youtube: [] }
+
+/** What Up and Down move through, and what to call it. */
+export interface SurfList {
+  key: SurfListKey
+  name: string
+  entries: TvEntry[]
 }
 
 const inFavorites = (list: StreamSnapshot, favorites: readonly string[]): StreamEntry[] => {
@@ -13,36 +30,59 @@ const inFavorites = (list: StreamSnapshot, favorites: readonly string[]): Stream
 }
 
 /** One channel is nothing to move through. */
-const isChoice = (streams: StreamEntry[]): boolean => streams.length > 1
+const isChoice = (items: readonly unknown[]): boolean => items.length > 1
 
 /**
- * What Up and Down move through: the viewer's favorites that are still in the list; with fewer than two, the group they cast
- * from; with fewer than two of those either, everything. Always in the list's own order.
+ * What Up and Down move through among the streams: the viewer's favorites that are still in the list; with fewer than two,
+ * the group they cast from; with fewer than two of those either, everything. Always in the list's own order.
  */
 export function surfList(list: StreamSnapshot | null, favorites: readonly string[], group: string | null): StreamEntry[] {
-  if (list === null) return []
+  return streamSurf(list, favorites, group).streams
+}
+
+function streamSurf(list: StreamSnapshot | null, favorites: readonly string[], group: string | null): { key: SurfListKey; name: string; streams: StreamEntry[] } {
+  if (list === null) return { key: 'all', name: 'All', streams: [] }
   const starred = inFavorites(list, favorites)
-  if (isChoice(starred)) return starred
+  if (isChoice(starred)) return { key: 'favorites', name: 'Favorites', streams: starred }
   const index = group === null ? -1 : list.groups.indexOf(group)
   const grouped = index === -1 ? [] : list.streams.filter((stream) => stream.groups.includes(index))
-  return isChoice(grouped) ? grouped : list.streams
+  if (isChoice(grouped) && group !== null) return { key: 'group', name: group, streams: grouped }
+  return { key: 'all', name: 'All', streams: list.streams }
+}
+
+/**
+ * What Up and Down move through for what is playing: Twitch Live for a Twitch channel or recording, the YouTube list for a
+ * video, the streams for the rest. They never cross into another kind; a kind's list with fewer than two falls back to the
+ * streams.
+ */
+export function surfFor(playing: CastChannel | null, list: StreamSnapshot | null, favorites: readonly string[], group: string | null, pushed: PushedLists): SurfList {
+  const kind = playing?.kind
+  if ((kind === 'twitch' || kind === 'twitch-vod') && isChoice(pushed.twitchLive)) {
+    return { key: 'twitch-live', name: 'Twitch Live', entries: pushed.twitchLive.map(fromTwitchList) }
+  }
+  if (kind === 'youtube' && isChoice(pushed.youtube)) return { key: 'youtube', name: 'YouTube', entries: pushed.youtube.map(fromYoutubeList) }
+  const streams = streamSurf(list, favorites, group)
+  return { key: streams.key, name: streams.name, entries: streams.streams.map(fromStreamEntry) }
 }
 
 /** The channel `by` places on from the current one, round both ends. A current one that is not in the list starts at an end. */
-export function step(list: StreamEntry[], currentId: string | null, by: number): StreamEntry | null {
+export function step<T extends { id: string }>(list: T[], currentId: string | null, by: number): T | null {
   if (list.length === 0) return null
-  const at = currentId === null ? -1 : list.findIndex((stream) => stream.id === currentId)
+  const at = currentId === null ? -1 : list.findIndex((item) => item.id === currentId)
   if (at === -1) return by > 0 ? list[0] : list[list.length - 1]
   return list[(((at + by) % list.length) + list.length) % list.length]
 }
 
-/** The guide's groups: Favorites, All, then the list's own. Empty ones are left out. */
-export function guideGroups(list: StreamSnapshot | null, favorites: readonly string[]): GuideGroup[] {
-  if (list === null) return []
+/** The guide's groups: Favorites, Twitch Live, YouTube, All, then the list's own. Empty ones are left out. */
+export function guideGroups(list: StreamSnapshot | null, favorites: readonly string[], pushed: PushedLists = NO_LISTS): GuideGroup[] {
   const groups: GuideGroup[] = [
-    { key: 'favorites', label: 'Favorites', streams: inFavorites(list, favorites) },
-    { key: 'all', label: 'All', streams: list.streams },
-    ...list.groups.map((label, index): GuideGroup => ({ key: `group:${label}`, label, streams: list.streams.filter((stream) => stream.groups.includes(index)) })),
+    { key: 'favorites', label: 'Favorites', entries: list === null ? [] : inFavorites(list, favorites).map(fromStreamEntry) },
+    { key: 'twitch-live', label: 'Twitch Live', entries: pushed.twitchLive.map(fromTwitchList) },
+    { key: 'youtube', label: 'YouTube', entries: pushed.youtube.map(fromYoutubeList) },
+    { key: 'all', label: 'All', entries: list === null ? [] : list.streams.map(fromStreamEntry) },
+    ...(list === null
+      ? []
+      : list.groups.map((label, index): GuideGroup => ({ key: `group:${label}`, label, entries: list.streams.filter((stream) => stream.groups.includes(index)).map(fromStreamEntry) }))),
   ]
-  return groups.filter((group) => group.streams.length > 0)
+  return groups.filter((group) => group.entries.length > 0)
 }

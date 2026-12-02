@@ -17,12 +17,13 @@ interface TvGuideProps {
 /** The channel list, beside the picture that plays on. The remote moves it; nothing here takes focus. */
 export default function TvGuide({ groups, at, playingId }: TvGuideProps) {
   const group = groups[at.group]
-  const count = group.streams.length
+  const count = group.entries.length
   const first = Math.max(0, Math.min(at.row - Math.floor(ROWS / 2), count - ROWS))
+  const platform = group.key === 'twitch-live' ? 'Twitch' : group.key === 'youtube' ? 'YouTube' : 'HLS / DASH'
 
   return (
     <TvRing as="aside" className="tv-guide">
-      <p className="tv-guide-platform">HLS / DASH</p>
+      <p className="tv-guide-platform">{platform}</p>
       <p className="tv-guide-group">
         <span aria-hidden="true">◂</span>
         {group.key === 'favorites' && (
@@ -34,14 +35,23 @@ export default function TvGuide({ groups, at, playingId }: TvGuideProps) {
         <span aria-hidden="true">▸</span>
       </p>
       <ul role="listbox" aria-label={group.label} className="tv-rows">
-        {group.streams.slice(first, first + ROWS).map((stream, index) => {
+        {group.entries.slice(first, first + ROWS).map((entry, index) => {
           const selected = first + index === at.row
-          const playing = stream.id === playingId
+          const playing = entry.id === playingId
+          const { kind } = entry.channel
+          const platform = kind === 'twitch' || kind === 'twitch-vod' ? ' tv-row-twitch' : kind === 'youtube' ? ' tv-row-youtube' : ''
           return (
-            <li key={stream.id} role="option" aria-selected={selected} aria-current={playing ? 'true' : undefined} className="tv-row">
-              <ChannelPicture stream={stream} size={tvPixels(44)} />
-              <span className="tv-row-name">{stream.name}</span>
-              <CountryFlag code={stream.country} size={tvPixels(32)} />
+            <li key={entry.id} role="option" aria-selected={selected} aria-current={playing ? 'true' : undefined} className={`tv-row${platform}`}>
+              {entry.stream === null && entry.logo !== null ? (
+                <img src={entry.logo} alt="" width={tvPixels(44)} height={tvPixels(44)} className="tv-row-logo" />
+              ) : (
+                <ChannelPicture stream={entry.stream ?? { id: entry.id, name: entry.name, logo: null }} size={tvPixels(44)} />
+              )}
+              <span className="tv-row-name">
+                {entry.name}
+                {entry.detail && <span className="tv-row-detail">{entry.detail}</span>}
+              </span>
+              <CountryFlag code={entry.stream?.country ?? null} size={tvPixels(32)} />
               {playing && (
                 <span aria-hidden="true" className="tv-row-playing">
                   ▶

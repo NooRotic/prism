@@ -1,4 +1,4 @@
-import { contentType, parseLoadData, type CastLoadData, type CastStream } from '../lib/cast/messages'
+import { contentType, isEmbed, parseLoadData, type CastLoadData, type CastStream, type FailReason } from '../lib/cast/messages'
 import type { CastEngine, EngineReport, EngineSample } from '../lib/cast/tuner'
 
 const MAX_NAME = 200
@@ -72,7 +72,7 @@ export function createCastEngine(manager: cast.framework.PlayerManager): CastEng
   // read in Cast's status, so seeing it again means a sender copied it.
   const ownLoads = new Set<string>()
   const notTheStreams = new Set([events.DetailedErrorCode.IMAGE_ERROR, events.DetailedErrorCode.LOAD_INTERRUPTED, events.DetailedErrorCode.MEDIA_ERROR_MESSAGE])
-  const errors = new Set<() => void>()
+  const errors = new Set<(reason: FailReason | null) => void>()
   const senderLoads = new Set<(stream: CastStream, data: CastLoadData | null) => void>()
 
   function begin(isLive: boolean): void {
@@ -106,7 +106,7 @@ export function createCastEngine(manager: cast.framework.PlayerManager): CastEng
     if (event.detailedErrorCode !== undefined && notTheStreams.has(event.detailedErrorCode)) return
     if (!current()) return
     step = event.detailedErrorCode === undefined ? 'ERROR' : `ERROR ${event.detailedErrorCode}`
-    for (const listener of [...errors]) listener()
+    for (const listener of [...errors]) listener(null)
   })
   manager.addEventListener(events.EventType.MEDIA_FINISHED, (event) => {
     if (phase !== 'loading' && phase !== 'ready') return
@@ -141,7 +141,10 @@ export function createCastEngine(manager: cast.framework.PlayerManager): CastEng
 
   return {
     // `async`, so a load Cast throws at once is a refused load like any other.
-    async load(stream) {
+    async load(channel) {
+      // Twitch and YouTube have players of their own; this one plays only HLS and DASH.
+      if (isEmbed(channel)) throw new Error('not a stream')
+      const stream = channel
       begin(stream.live)
       const media = new messages.MediaInformation()
       // The id, never the address: senders may show or keep it.
@@ -203,6 +206,11 @@ export function createCastEngine(manager: cast.framework.PlayerManager): CastEng
       return () => {
         errors.delete(listener)
       }
+    },
+    control(action, value) {
+      if (action === 'play') manager.play()
+      else if (action === 'pause') manager.pause()
+      else if (typeof value === 'number') manager.seek(value)
     },
     onSenderLoad(listener) {
       senderLoads.add(listener)

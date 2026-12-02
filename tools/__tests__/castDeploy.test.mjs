@@ -15,7 +15,16 @@ describe('planCastUpload', () => {
   })
 
   it('makes parent folders before their children, and never the folders above its own', () => {
-    expect(planCastUpload(FILES).dirs).toEqual(['PRISM/casting/assets', 'PRISM/casting/tv', 'PRISM/casting/assets/deep'])
+    expect(planCastUpload(FILES).dirs).toEqual(['PRISM/casting', 'PRISM/casting/assets', 'PRISM/casting/tv', 'PRISM/casting/assets/deep'])
+  })
+
+  it('makes its own folder first, so a new staging copy has somewhere to go (none above it)', () => {
+    expect(planCastUpload(FILES, 'PRISM/casting/staging').dirs).toEqual([
+      'PRISM/casting/staging',
+      'PRISM/casting/staging/assets',
+      'PRISM/casting/staging/tv',
+      'PRISM/casting/staging/assets/deep',
+    ])
   })
 
   it.each(['.env', 'assets/.env.local', 'assets/a.js.map', '../x.js', 'assets/../../x.js', '/etc/x', 'C:/x.js'])('refuses %s', (bad) => {
@@ -53,5 +62,22 @@ describe('deployCast', () => {
   it('refuses without a pinned host key, or without a password', async () => {
     await expect(run({ ssh: { ...SSH, hostKeySha256: [] } }).done).rejects.toThrow(/hostKeySha256/)
     await expect(run({ env: {} }).done).rejects.toThrow(/IONOS_SSH_PASSWORD/)
+  })
+})
+
+describe('a staging copy', () => {
+  const FILES = ['tv/index.html', 'index.html', 'assets/tv-1.js']
+
+  it('plans every file under the folder it is given, and says so', async () => {
+    const lines = []
+    await deployCast({ ssh: SSH, files: FILES, baseDir: 'dist-cast', remoteDir: 'PRISM/casting/staging', log: (line) => lines.push(line) })
+    expect(lines.filter((line) => line.startsWith('  ')).every((line) => line.trim().startsWith('PRISM/casting/staging/'))).toBe(true)
+    expect(lines.at(-1)).toMatch(/would go to u1@h.example:PRISM\/casting\/staging\./)
+  })
+
+  it('still goes to PRISM/casting when no folder is given', async () => {
+    const lines = []
+    await deployCast({ ssh: SSH, files: FILES, baseDir: 'dist-cast', log: (line) => lines.push(line) })
+    expect(lines.at(-1)).toMatch(/:PRISM\/casting\. Pass --go/)
   })
 })

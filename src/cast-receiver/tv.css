@@ -423,3 +423,166 @@ ul {
 .font-semibold {
   font-weight: 600;
 }
+
+/* Squeeze-back. squeeze.ts holds the numbers and TvApp sets them on the picture box and the slots; Cast's own player is
+   outside React, so it takes the same boxes from the page's data-picture (keep these in step with BOXES). Boxes are moved
+   by left / top / width / height, never by a transform, opacity or filter: those count as covered for Twitch. */
+.tv-picture {
+  position: absolute;
+}
+/* A slot clips: nothing in it can ever paint over the picture (Twitch counts any overlap as covered and will not play). */
+.tv-slot {
+  position: absolute;
+  overflow: hidden;
+}
+.tv .tv-slot > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  margin: 0;
+  transform: none;
+}
+
+/* The band below a squeezed picture is about 4 rem tall (9 % of the screen): the banner, a notice and the player bar each
+   take one or two rows there. */
+.tv-banner-band {
+  gap: 1rem;
+  padding: 0.25rem 1rem;
+}
+.tv-banner-band .tv-banner-text {
+  gap: 0;
+}
+.tv-banner-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-width: 0;
+  line-height: 1.15;
+}
+.tv-banner-band .tv-state {
+  flex-shrink: 0;
+  font-size: 1.2rem;
+  letter-spacing: 0.2em;
+}
+.tv-banner-band .tv-banner-name {
+  min-width: 0;
+  font-size: 1.9rem;
+}
+.tv-banner-band .tv-debug {
+  margin-top: 0.1rem;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+.tv-banner-band .tv-banner-mark {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+.tv .tv-slot > .tv-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem 1rem;
+}
+html[data-picture='banner'] cast-media-player {
+  left: 9%;
+  top: 2%;
+  right: auto;
+  bottom: auto;
+  width: 82%;
+  height: 82%;
+}
+html[data-picture='guide'] cast-media-player {
+  left: 37%;
+  top: 5%;
+  right: auto;
+  bottom: auto;
+  width: 58%;
+  height: 58%;
+}
+
+/* Twitch and YouTube rows carry their own colour (the TV look round: later platforms bring theirs; green is Kick's). */
+.tv-row-twitch {
+  box-shadow: inset 0.25rem 0 0 #9146ff;
+}
+.tv-row-youtube {
+  box-shadow: inset 0.25rem 0 0 #ff0000;
+}
+.tv-row-detail {
+  display: block;
+  font-size: 0.75em;
+  opacity: 0.8;
+}
+.tv-row-logo {
+  border-radius: 0.25rem;
+  object-fit: cover;
+}
+
+/* The player bar of a VOD or video, in the band below the squeezed picture. */
+.tv-bar {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2rem;
+  background: rgba(8, 8, 12, 0.92);
+  border-radius: 0.5rem;
+  padding: 0.15rem 1rem;
+  overflow: hidden;
+  font-size: 1.5rem;
+  line-height: 1.15;
+}
+/* Two rows: the name (and chapter) with the time at its right; the progress line with the keys at its right. */
+.tv-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+}
+.tv-bar-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-bar-name {
+  font-weight: 600;
+}
+.tv-bar-chapter {
+  color: #b9b9c8;
+}
+.tv-bar-time {
+  flex-shrink: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+.tv-bar-hint {
+  flex-shrink: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+.tv-bar-line {
+  position: relative;
+  flex: 1;
+  height: 0.3rem;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 0.125rem;
+}
+.tv-bar-done {
+  height: 100%;
+  background: #39ff14;
+  border-radius: 0.125rem;
+}
+/* A chapter's start: a short dark notch across the line. */
+.tv-bar-tick {
+  position: absolute;
+  top: -0.125rem;
+  width: 0.125rem;
+  height: 0.5rem;
+  background: #08080c;
+}

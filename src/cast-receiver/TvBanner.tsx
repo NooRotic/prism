@@ -17,23 +17,39 @@ interface TvBannerProps {
   debug: string | null
   /** The smaller form beside the open guide. */
   compact?: boolean
+  /** The one-row form for the band below a squeezed picture (about 4 rem tall). */
+  band?: boolean
 }
 
 const WORDS: Partial<Record<TvState, string>> = { tuning: 'Tuning…', buffering: 'Buffering…', paused: 'Paused' }
 
 /** What is on: the state above the name (rainbow while tuning), the player's line under it, PRISM's mark at the end. */
-export default function TvBanner({ name, entry, group, state, live, debug, compact = false }: TvBannerProps) {
+export default function TvBanner({ name, entry, group, state, live, debug, compact = false, band = false }: TvBannerProps) {
   const word = state === null ? null : (WORDS[state] ?? (state === 'playing' ? (live ? 'Live' : 'Playing') : null))
+  const stateLine = (
+    <>
+      {word && <span className={state === 'tuning' ? 'tv-state-rainbow' : undefined}>{word}</span>}
+      {word && group && ' · '}
+      {group}
+    </>
+  )
+  const look = compact ? 'tv-banner tv-banner-compact' : band ? 'tv-banner tv-banner-band' : 'tv-banner'
   return (
-    <TvRing className={compact ? 'tv-banner tv-banner-compact' : 'tv-banner'} data-testid={compact ? 'tv-now' : 'tv-banner'} role="status">
-      {entry && <ChannelPicture stream={entry} size={tvPixels(compact ? 56 : 72)} />}
+    <TvRing className={look} data-testid={compact ? 'tv-now' : 'tv-banner'} role="status">
+      {entry && <ChannelPicture stream={entry} size={tvPixels(compact ? 56 : band ? 40 : 72)} />}
       <div className="tv-banner-text">
-        <p className="tv-state">
-          {word && <span className={state === 'tuning' ? 'tv-state-rainbow' : undefined}>{word}</span>}
-          {word && group && ' · '}
-          {group}
-        </p>
-        <p className="tv-banner-name">{name}</p>
+        {band ? (
+          // One row: the state, then the name; the player's line under it.
+          <p className="tv-banner-line">
+            {(word || group) && <span className="tv-state">{stateLine}</span>}
+            <span className="tv-banner-name">{name}</span>
+          </p>
+        ) : (
+          <>
+            <p className="tv-state">{stateLine}</p>
+            <p className="tv-banner-name">{name}</p>
+          </>
+        )}
         {debug && <p className="tv-debug">{debug}</p>}
       </div>
       <PrismIcon className="tv-banner-mark" />

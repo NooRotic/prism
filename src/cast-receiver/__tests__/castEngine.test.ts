@@ -15,6 +15,8 @@ class FakeManager {
   load = vi.fn<(request: unknown) => Promise<void>>(() => Promise.resolve())
   stop = vi.fn()
   seek = vi.fn()
+  play = vi.fn()
+  pause = vi.fn()
   addEventListener(type: string, l: (e: unknown) => void) {
     const set = this.listeners.get(type) ?? new Set()
     set.add(l)
@@ -400,5 +402,24 @@ describe('resuming', () => {
     manager.live = { end: 120 }
     play()
     expect(manager.seek).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('as one of three players', () => {
+  it('refuses a Twitch channel or a YouTube video: they have players of their own', async () => {
+    const { engine, manager } = setup()
+    await expect(engine.load({ kind: 'twitch', login: 'vio', name: 'vio', logo: null })).rejects.toThrow()
+    await expect(engine.load({ kind: 'youtube', videoId: 'aqz-KE-bpKQ', name: 'b', live: false, logo: null, at: 0 })).rejects.toThrow()
+    expect(manager.load).not.toHaveBeenCalled()
+  })
+
+  it('plays, pauses and seeks when told', () => {
+    const { engine, manager } = setup()
+    engine.control('pause')
+    engine.control('play')
+    engine.control('seek', 42)
+    expect(manager.pause).toHaveBeenCalledTimes(1)
+    expect(manager.play).toHaveBeenCalledTimes(1)
+    expect(manager.seek).toHaveBeenCalledWith(42)
   })
 })

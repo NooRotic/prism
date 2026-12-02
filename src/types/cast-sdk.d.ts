@@ -9,6 +9,8 @@ declare namespace cast.framework {
     setMessageInterceptor<T>(type: string, interceptor: (data: T) => unknown): void
     load(request: messages.LoadRequestData): Promise<void>
     stop(): void
+    play(): void
+    pause(): void
     seek(seconds: number): void
     getPlayerState(): string
     getLiveSeekableRange(): { start?: number; end?: number } | null
@@ -29,6 +31,8 @@ declare namespace cast.framework {
   class CastReceiverOptions {
     customNamespaces?: Record<string, string>
     useShakaForHls?: boolean
+    /** Read once, at start: Cast does not close the app when no Cast media plays (Twitch and YouTube are not Cast media). */
+    disableIdleTimeout?: boolean
     playbackConfig?: PlaybackConfig
   }
 
