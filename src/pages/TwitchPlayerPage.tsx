@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useParams } from 'react-router-dom'
 import { Tv } from 'lucide-react'
 import { useApp } from '../contexts/AppContext'
-import CastComingSoon from '../components/cast/CastComingSoon'
+import CastPanel, { CastEndedPanel } from '../components/cast/CastPanel'
+import CastThisLine from '../components/cast/CastThisLine'
+import { useOnTv } from '../components/cast/useOnTv'
 import { useChannelData } from '../hooks/useChannelData'
 import { useChannelLive } from '../hooks/useChannelLive'
 import { useOfflineLayout } from '../hooks/useOfflineLayout'
@@ -12,6 +14,8 @@ import { useTwitchAuth } from '../hooks/useTwitchAuth'
 import { trackEvent } from '../lib/analytics'
 import { LOGIN } from '../lib/analyticsPage'
 import { lastStreamedAt } from '../lib/offlineLayout'
+import type { EmbedChannel } from '../lib/cast/messages'
+import { getPlayerMetrics } from '../lib/playerMetrics'
 import { detectURLType } from '../lib/urlDetection'
 import type { TwitchVideo } from '../types/twitch'
 import PlayerHost from '../components/player/PlayerHost'
@@ -125,8 +129,24 @@ export default function TwitchPlayerPage() {
   // Only Twitch content (the channel, or one of its clips or VODs) belongs in this page's player. Arriving from a
   // YouTube or HLS page, the first render still holds that page's address; the effect above replaces it, and until
   // then the player is not started on it.
-  const playerNode =
-    player.currentUrl && player.detection && player.detection.type === 'twitch' ? (
+  // Put on the TV from here, the channel plays there instead of here (one stream, not two). The page never follows the TV.
+  const tv = useOnTv()
+  const recording = player.detection?.platform === 'twitch-video' ? (player.detection.metadata?.videoId ?? null) : null
+  const pick = (): EmbedChannel | null => {
+    if (!channel) return null
+    const name = state.channel.profile?.display_name ?? channel
+    if (recording) {
+      const at = Math.floor(getPlayerMetrics()?.currentTime ?? 0)
+      return { kind: 'twitch-vod', videoId: recording, name, login: channel.toLowerCase(), at }
+    }
+    return { kind: 'twitch', login: channel.toLowerCase(), name, logo: null }
+  }
+
+  const playerNode = tv.onTv ? (
+    <CastPanel refused={null} />
+  ) : tv.ended ? (
+    <CastEndedPanel onPlayHere={tv.playHere} />
+  ) : player.currentUrl && player.detection && player.detection.type === 'twitch' ? (
       <PlayerHost url={player.currentUrl} detection={player.detection} />
     ) : (
       <div
@@ -142,7 +162,7 @@ export default function TwitchPlayerPage() {
 
   return (
     <div className="flex flex-col gap-4 w-full px-4 md:px-6 lg:px-8 pt-4 pb-8">
-      <CastComingSoon platform="Twitch" />
+      <CastThisLine kind={recording ? 'twitch-vod' : 'twitch'} pick={pick} onSent={tv.sent} />
       {layout.offline ? (
         <OfflineLayout
           channel={channel ?? ''}

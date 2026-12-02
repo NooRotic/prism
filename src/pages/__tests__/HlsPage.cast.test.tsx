@@ -9,6 +9,7 @@ import { useStreamSnapshot } from '../../hooks/useStreamSnapshot'
 import { NO_CAST, type CastView } from '../../lib/cast/castSender'
 import { buildStreamPath } from '../../lib/routes'
 import type { StreamEntry, StreamSnapshot } from '../../lib/streamsApi'
+import { tvNow } from '../../lib/cast/__tests__/tvNow'
 
 const started = vi.hoisted(() => [] as string[])
 vi.mock('../../components/player/PlayerHost', () => ({
@@ -28,7 +29,7 @@ vi.mock('../../components/streams/StreamGrid', () => ({
 const entry = (id: string, name: string, groups: number[] = [0]): StreamEntry => ({ id, name, groups, country: null, logo: null, kind: 'hls', pinned: false, state: 'working', url: `https://h.test/${id}.m3u8` })
 const LIST: StreamSnapshot = { generated: '', defaultId: 'aaa', groups: ['News'], streams: [entry('aaa', 'Alpha'), entry('bbb', 'Beta')] }
 
-const asked = { load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn() }
+const asked = { load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn(), watch: vi.fn(), sendLists: vi.fn(), sendKey: vi.fn(), control: vi.fn() }
 const closeFloat = vi.fn()
 
 let setCast: (view: Partial<CastView>) => void
@@ -73,7 +74,7 @@ function renderAt(path: string | { pathname: string; search?: string; state?: un
   )
 }
 
-const CONNECTED: Partial<CastView> = { available: true, connected: true, device: 'Living room', now: { id: 'bbb', name: 'Beta', state: 'playing' } }
+const CONNECTED: Partial<CastView> = { available: true, connected: true, device: 'Living room', now: tvNow('bbb', 'Beta', 'playing') }
 const player = () => screen.queryByTestId('player-host')
 const castButton = () => screen.queryByRole('button', { name: 'Cast to a TV' })
 const card = (name: string) => screen.getByTitle(name)
@@ -149,14 +150,14 @@ describe('while casting', () => {
     ['ended', 'Finished'],
     ['idle', 'Nothing playing'],
   ] as const)('says %s as %s', (state, words) => {
-    renderAt('/hls-dash/aaa', { ...CONNECTED, now: { id: 'bbb', name: 'Beta', state } })
+    renderAt('/hls-dash/aaa', { ...CONNECTED, now: tvNow('bbb', 'Beta', state) })
     expect(screen.getByTestId('cast-state')).toHaveTextContent(words)
   })
 
   it('pauses, plays and stops', () => {
     renderAt('/hls-dash/aaa', CONNECTED)
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-    setCast({ ...CONNECTED, now: { id: 'bbb', name: 'Beta', state: 'paused' } })
+    setCast({ ...CONNECTED, now: tvNow('bbb', 'Beta', 'paused') })
     fireEvent.click(screen.getByRole('button', { name: 'Play' }))
     expect(asked.togglePause).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: 'Stop casting' }))
@@ -192,7 +193,7 @@ describe('what tunes the TV', () => {
     navigate(path, { state: { castPick: true } })
     expect(asked.tune).toHaveBeenCalledTimes(1)
     expect(asked.tune).toHaveBeenCalledWith(expect.objectContaining({ id: null, name: 'p.test', url: 'https://p.test/x.m3u8' }), null)
-    setCast({ ...CONNECTED, now: { id: null, name: 'p.test', state: 'playing' } })
+    setCast({ ...CONNECTED, now: tvNow(null, 'p.test', 'playing') })
     expect(asked.tune).toHaveBeenCalledTimes(1)
     navigate(path, { state: { castPick: true } })
     expect(asked.tune).toHaveBeenCalledTimes(2)
@@ -254,7 +255,7 @@ describe('when the cast ends', () => {
   })
 
   it('by Stop on a channel the list does not have, plays the page’s stream', () => {
-    renderAt('/hls-dash/aaa', { ...CONNECTED, now: { id: 'aaa', name: 'Alpha', state: 'playing' } })
+    renderAt('/hls-dash/aaa', { ...CONNECTED, now: tvNow('aaa', 'Alpha', 'playing') })
     setCast({ available: true, stoppedOn: 'zzz' })
     expect(at.pathname).toBe('/hls-dash/aaa')
     expect(player()).toHaveAttribute('data-url', 'https://h.test/aaa.m3u8')

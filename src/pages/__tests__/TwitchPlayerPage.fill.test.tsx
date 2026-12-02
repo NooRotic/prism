@@ -1,17 +1,21 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import { CastContext, type CastApi } from '../../components/cast/castContext'
 import { NO_CAST } from '../../lib/cast/castSender'
 import TwitchPlayerPage from '../TwitchPlayerPage'
+import { tvNow } from '../../lib/cast/__tests__/tvNow'
+import { makeMetrics, setPlayerMetrics } from '../../lib/playerMetrics'
+import { detectTwitchURL, type URLDetectionResult } from '../../lib/urlDetection'
 
 // Fill mode hides everything outside the dock row with a CSS class, so each
 // section under the player must carry it. The heavy children and hooks are
 // replaced: only the wrappers this page owns are under test.
+const app = vi.hoisted(() => ({ player: { currentUrl: null as string | null, detection: null as URLDetectionResult | null } }))
 vi.mock('../../contexts/AppContext', () => ({
   useApp: () => ({
     state: {
-      player: { currentUrl: null, detection: null },
+      player: app.player,
       // Signed out with nothing loaded: the page keeps today's layout, which is what this test is about.
       auth: { isAuthenticated: false, user: null },
       channel: { profile: null, isLive: false, videos: [] },
@@ -25,9 +29,9 @@ vi.mock('../../hooks/useTwitchAuth', () => ({
   useTwitchAuth: () => ({ handleAuthError: vi.fn(), isAuthenticated: false }),
 }))
 vi.mock('../../components/chat/ChatDock', () => ({
-  default: () => <div data-testid="chat-dock" />,
+  default: ({ player }: { player?: import('react').ReactNode }) => <div data-testid="chat-dock">{player}</div>,
 }))
-vi.mock('../../components/player/PlayerHost', () => ({ default: () => <div /> }))
+vi.mock('../../components/player/PlayerHost', () => ({ default: () => <div data-testid="player-host" /> }))
 vi.mock('../../components/channel/ProfileSidebar', () => ({
   default: () => <div data-testid="profile-sidebar" />,
 }))
@@ -82,9 +86,9 @@ describe('TwitchPlayerPage in fill mode', () => {
   })
 })
 
-const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: { id: 'a', name: 'News One', state: 'playing' }, load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {} } satisfies CastApi
+const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {} } satisfies CastApi
 
-it('says above the dock, while casting, that Twitch comes later', () => {
+it('says above the dock, while casting, what the TV plays', () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   render(
     <CastContext value={CASTING}>
@@ -95,8 +99,83 @@ it('says above the dock, while casting, that Twitch comes later', () => {
       </MemoryRouter>
     </CastContext>,
   )
-  const line = screen.getByText('Casting Twitch is coming soon. Your TV keeps playing News One.')
+  const line = screen.getByText('Your TV is playing News One.')
   const dock = screen.getByTestId('chat-dock')
   expect(Boolean(line.compareDocumentPosition(dock) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   expect(dock.contains(line)).toBe(false)
+})
+
+it('puts this channel on the TV and shows the cast panel where the player was', () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const watch = vi.fn()
+  render(
+    <CastContext value={{ ...CASTING, watch, tvKinds: ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube'] }}>
+      <MemoryRouter initialEntries={['/twitch/streamer']}>
+        <Routes>
+          <Route path="/twitch/:channel" element={<TwitchPlayerPage />} />
+        </Routes>
+      </MemoryRouter>
+    </CastContext>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+  expect(watch).toHaveBeenCalledWith({ kind: 'twitch', login: 'streamer', name: 'streamer', logo: null })
+  expect(within(screen.getByTestId('chat-dock')).getByTestId('cast-panel')).toBeInTheDocument()
+})
+
+const TV_KINDS: CastApi['tvKinds'] = ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube']
+const page = (cast: CastApi) => (
+  <CastContext value={cast}>
+    <MemoryRouter initialEntries={['/twitch/streamer']}>
+      <Routes>
+        <Route path="/twitch/:channel" element={<TwitchPlayerPage />} />
+      </Routes>
+    </MemoryRouter>
+  </CastContext>
+)
+const plays = (url: string) => {
+  app.player = { currentUrl: url, detection: detectTwitchURL(url) }
+}
+
+describe('putting the page on the TV', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    app.player = { currentUrl: null, detection: null }
+    setPlayerMetrics(null)
+    vi.restoreAllMocks()
+  })
+
+  it('sends the recording the page plays, from where it is', () => {
+    plays('https://www.twitch.tv/videos/2231234567')
+    setPlayerMetrics(makeMetrics('twitch-sdk', { currentTime: 125.7 }))
+    const watch = vi.fn()
+    render(page({ ...CASTING, watch, tvKinds: TV_KINDS }))
+    fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+    expect(watch).toHaveBeenCalledWith({ kind: 'twitch-vod', videoId: '2231234567', name: 'streamer', login: 'streamer', at: 125 })
+  })
+
+  it('takes the player away while the TV plays it, and brings it back on Stop', () => {
+    plays('https://twitch.tv/streamer')
+    const casting = { ...CASTING, tvKinds: TV_KINDS }
+    const { rerender } = render(page(casting))
+    expect(screen.getByTestId('player-host')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+    expect(screen.queryByTestId('player-host')).toBeNull()
+    rerender(page({ ...casting, connected: false, device: null, now: null, tvKinds: null }))
+    expect(screen.getByTestId('player-host')).toBeInTheDocument()
+  })
+
+  it('stays silent after a cast that ended by itself, until Play here', () => {
+    plays('https://twitch.tv/streamer')
+    const casting = { ...CASTING, tvKinds: TV_KINDS }
+    const { rerender } = render(page(casting))
+    fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+    const ended = { ...casting, connected: false, device: null, now: null, tvKinds: null, endedBySelf: true }
+    rerender(page(ended))
+    expect(screen.queryByTestId('player-host')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Play here' }))
+    rerender(page({ ...ended, endedBySelf: false }))
+    expect(screen.getByTestId('player-host')).toBeInTheDocument()
+  })
 })

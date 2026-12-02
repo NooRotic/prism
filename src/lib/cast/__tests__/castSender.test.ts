@@ -2,8 +2,9 @@ import { STORAGE_KEYS } from '../../../config/storageKeys'
 import { resetFavoritesCache, setFavorite } from '../../favorites'
 import { getPlaybackSnapshot } from '../../playbackLog'
 import { createCastSender } from '../castSender'
-import { CAST_NAMESPACE, type CastStream } from '../messages'
+import { CAST_NAMESPACE, type CastStream, type EmbedChannel } from '../messages'
 import { installFakeCast, type FakeCast } from './fakeCast'
+import { tvNow } from './tvNow'
 
 const STREAM: CastStream = { id: 'abc', name: 'News One', url: 'https://h.test/a.m3u8?token=secret', kind: 'hls', live: true, logo: 'https://d.test/a.png' }
 const scripts = () => document.querySelectorAll('script[src*="cast_sender.js"]')
@@ -186,7 +187,7 @@ describe('joining a TV that is already on', () => {
     sender.start(STREAM, null)
     fake.sessionStarted('TV', { state: 'playing', id: 'b', name: 'Beta' })
     expect(fake.loadMedia).not.toHaveBeenCalled()
-    expect(sender.view().now).toEqual({ id: 'b', name: 'Beta', state: 'playing' })
+    expect(sender.view().now).toEqual(tvNow('b', 'Beta', 'playing'))
   })
 
   it.each(['tuning', 'buffering', 'paused'])('also while it is %s', (state) => {
@@ -341,7 +342,7 @@ describe('what the TV says', () => {
   it('is followed, and nonsense is ignored', async () => {
     const sender = await connected()
     fake.message({ v: 1, type: 'now', id: 'b', name: 'Sports', state: 'playing' })
-    expect(sender.view().now).toEqual({ id: 'b', name: 'Sports', state: 'playing' })
+    expect(sender.view().now).toEqual(tvNow('b', 'Sports', 'playing'))
     fake.message({ v: 1, type: 'now', id: 'b', name: 'Sports', state: 'exploding' })
     expect(sender.view().now?.state).toBe('playing')
   })
@@ -431,4 +432,66 @@ it('tells its listeners, with the same view until something changes', async () =
   fake.castState('NO_DEVICES_AVAILABLE')
   expect(heard).toHaveBeenCalledTimes(1)
   off()
+})
+
+describe('the phase 2 messages', () => {
+  const TWITCH = { kind: 'twitch', login: 'vio', name: 'vio', logo: null } as const
+  const TWE = { login: 'vio', name: 'vio', game: 'Just Chatting', logo: null }
+  const sentTypes = () => fake.sendMessage.mock.calls.filter(([namespace]) => namespace === CAST_NAMESPACE).map(([, data]) => (data as { type: string }).type)
+
+  it('sends watch, keys and controls on PRISM\'s namespace while connected', async () => {
+    const sender = await connected()
+    fake.sendMessage.mockClear()
+    sender.watch(TWITCH)
+    sender.sendKey('up')
+    sender.control('seek', 90)
+    expect(sentTypes()).toEqual(['watch', 'key', 'control'])
+    expect(fake.sendMessage).toHaveBeenCalledWith(CAST_NAMESPACE, { v: 1, type: 'watch', channel: TWITCH })
+    expect(fake.sendMessage).toHaveBeenCalledWith(CAST_NAMESPACE, { v: 1, type: 'control', action: 'seek', value: 90 })
+  })
+
+  it('remembers the channel it sent, chapters and all, until the cast ends', async () => {
+    const sender = await connected()
+    const film: EmbedChannel = { kind: 'youtube', videoId: 'aqz-KE-bpKQ', name: 'Big Buck Bunny', live: false, logo: null, at: 0, markers: [{ at: 0, title: 'Start' }] }
+    sender.watch(film)
+    expect(sender.view().sent).toEqual(film)
+    fake.sessionEnded()
+    expect(sender.view().sent).toBeNull()
+  })
+
+  it('sends nothing while not connected', () => {
+    const sender = ready()
+    sender.watch(TWITCH)
+    sender.sendKey('ok')
+    expect(fake.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('sends a list only when it has entries and has changed', async () => {
+    const sender = await connected()
+    fake.sendMessage.mockClear()
+    sender.sendLists({ twitchLive: [] })
+    sender.sendLists({ twitchLive: [TWE] })
+    sender.sendLists({ twitchLive: [TWE] })
+    expect(sentTypes().filter((type) => type === 'lists')).toHaveLength(1)
+  })
+
+  it('learns what the TV plays from caps, and takes a TV that never says as a phase 1 TV', async () => {
+    const sender = await connected()
+    expect(sender.view().tvKinds).toBeNull()
+    fake.message({ v: 1, type: 'caps', tv: 2, kinds: ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube'] })
+    expect(sender.view().tvKinds).toContain('twitch')
+  })
+
+  it('reads the TV\'s kind and reason', async () => {
+    const sender = await connected()
+    fake.message({ v: 1, type: 'now', kind: 'twitch', id: 'vio', name: 'vio', state: 'failed', reason: 'offline' })
+    expect(sender.view().now).toMatchObject({ kind: 'twitch', id: 'vio', reason: 'offline' })
+  })
+
+  it('does not record a Twitch login as where the TV stopped', async () => {
+    const sender = await connected()
+    fake.message({ v: 1, type: 'now', kind: 'twitch', id: 'vio', name: 'vio', state: 'playing' })
+    sender.stop()
+    expect(sender.view().stoppedOn).toBeNull()
+  })
 })

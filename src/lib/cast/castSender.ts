@@ -1,6 +1,23 @@
 import { STORAGE_KEYS } from '../../config/storageKeys'
 import { getFavorites, subscribeFavorites } from '../favorites'
-import { CAST_APP_ID, CAST_NAMESPACE, contentType, parseNow, type CastLoadData, type CastStream, type ContextMessage, type TvState } from './messages'
+import {
+  CAST_APP_ID,
+  CAST_NAMESPACE,
+  contentType,
+  parseCaps,
+  parseNow,
+  type CastLoadData,
+  type CastStream,
+  type ChannelKind,
+  type ContextMessage,
+  type EmbedChannel,
+  type ListsMessage,
+  type NowMessage,
+  type RemoteKey,
+  type TvState,
+  type TwitchListEntry,
+  type YoutubeListEntry,
+} from './messages'
 
 export interface CastView {
   /** A device that can run PRISM's TV page was found. */
@@ -11,11 +28,16 @@ export interface CastView {
   rejoining: boolean
   connected: boolean
   device: string | null
-  now: { id: string | null; name: string; state: TvState } | null
+  /** What the TV says is on. A phase 1 TV says only id, name and state (the rest come back as an HLS stream with nothing new). */
+  now: Omit<NowMessage, 'v' | 'type'> | null
+  /** What the TV plays, from its caps; null for a TV that never said (a phase 1 TV: HLS and DASH only). */
+  tvKinds: ChannelKind[] | null
   /** The last cast ended without Stop being pressed on this page: the computer stays quiet until asked. */
   endedBySelf: boolean
   /** The channel the TV was on when Stop was pressed here. */
   stoppedOn: string | null
+  /** What this tab last put on the TV with watch: its chapters are known only here (the TV does not send them back). */
+  sent: EmbedChannel | null
 }
 
 /** What to play on the TV, and the group the page was showing. */
@@ -33,11 +55,19 @@ export interface CastSender {
   clearEnded(): void
   /** What the page would cast, for a cast that Chrome's own menu starts; null takes the offer back. */
   offer(choice: (() => CastChoice | null) | null): void
+  /** Put a Twitch channel, recording or YouTube video on the TV. Nothing happens while not connected. */
+  watch(channel: EmbedChannel): void
+  /** The lists the TV surfs for Twitch and YouTube: an empty one is never sent, and an unchanged one not again. */
+  sendLists(lists: { twitchLive?: TwitchListEntry[]; youtube?: YoutubeListEntry[] }): void
+  /** A key of the remote panel, as one press. */
+  sendKey(key: RemoteKey): void
+  /** Play, pause or seek what is on. */
+  control(action: 'play' | 'pause' | 'seek', value?: number): void
   view(): CastView
   subscribe(listener: () => void): () => void
 }
 
-export const NO_CAST: CastView = { available: false, connecting: false, rejoining: false, connected: false, device: null, now: null, endedBySelf: false, stoppedOn: null }
+export const NO_CAST: CastView = { available: false, connecting: false, rejoining: false, connected: false, device: null, now: null, tvKinds: null, endedBySelf: false, stoppedOn: null, sent: null }
 
 const SDK = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1'
 const FRAMEWORK_TRIES = 50
@@ -89,6 +119,9 @@ export function createCastSender(): CastSender {
   let offered: (() => CastChoice | null) | null = null
   let stopping: ReturnType<typeof setTimeout> | null = null
   let unstar: (() => void) | null = null
+  /** The lists last asked for, and what was last sent of them (sent again to each new session). */
+  let lists: Omit<ListsMessage, 'v' | 'type'> = {}
+  let listsSent: string | null = null
   const listeners = new Set<() => void>()
 
   function set(change: Partial<CastView>): void {
@@ -115,14 +148,32 @@ export function createCastSender(): CastSender {
     session.loadMedia(request).catch(() => {})
   }
 
+  /** A message on PRISM's namespace, while a TV is there; a failed send is let go (the TV's next word says how things stand). */
+  function sendToTv(message: object): void {
+    session?.sendMessage(CAST_NAMESPACE, message).catch(() => {})
+  }
+
+  /** The lists, when there are any and they are not what was last sent. */
+  function sendListsNow(): void {
+    if (!session || (!lists.twitchLive && !lists.youtube)) return
+    const text = JSON.stringify(lists)
+    if (text === listsSent) return
+    listsSent = text
+    sendToTv({ v: 1, type: 'lists', ...lists })
+  }
+
   function attach(): void {
     const active = context?.getCurrentSession() ?? null
     if (!active) return
     session = active
     active.addMessageListener(CAST_NAMESPACE, (_namespace, text) => {
+      if (session !== active) return
+      const caps = parseCaps(text)
+      if (caps) return set({ tvKinds: caps.kinds })
       const message = parseNow(text)
-      if (!message || session !== active) return
-      set({ now: { id: message.id, name: message.name, state: message.state } })
+      if (!message) return
+      const { kind, id, login, name, state, reason, surf, quality, at, duration, ui } = message
+      set({ now: { kind, id, login, name, state, reason, surf, quality, at, duration, ui } })
       if (joining) endJoin(!ON_THE_TV.has(message.state))
     })
     unstar?.()
@@ -131,6 +182,8 @@ export function createCastSender(): CastSender {
       active.sendMessage(CAST_NAMESPACE, message).catch(() => {})
     })
     markCasting(true)
+    listsSent = null
+    sendListsNow()
     set({ connected: true, connecting: false, rejoining: false, device: active.getCastDevice().friendlyName, endedBySelf: false, stoppedOn: null })
   }
 
@@ -163,7 +216,7 @@ export function createCastSender(): CastSender {
     unstar?.()
     unstar = null
     markCasting(false)
-    if (had) set({ connected: false, device: null, now: null, endedBySelf: !byStop, stoppedOn: byStop ? view.stoppedOn : null })
+    if (had) set({ connected: false, device: null, now: null, tvKinds: null, endedBySelf: !byStop, stoppedOn: byStop ? view.stoppedOn : null, sent: null })
   }
 
   function init(): void {
@@ -281,7 +334,9 @@ export function createCastSender(): CastSender {
         stopping = null
         set({ stoppedOn: null })
       }, STOP_MS)
-      set({ stoppedOn: view.now?.id ?? null })
+      // Only a stream can be gone back to on the HLS page: a Twitch login or a video id is not one of its channels.
+      const now = view.now
+      set({ stoppedOn: now && (now.kind === 'hls' || now.kind === 'dash') ? now.id : null })
       context.endCurrentSession(true)
     },
     clearEnded() {
@@ -289,6 +344,21 @@ export function createCastSender(): CastSender {
     },
     offer(choice) {
       offered = choice
+    },
+    watch(channel) {
+      if (session) set({ sent: channel })
+      sendToTv({ v: 1, type: 'watch', channel })
+    },
+    sendLists(next) {
+      if (next.twitchLive && next.twitchLive.length > 0) lists = { ...lists, twitchLive: next.twitchLive }
+      if (next.youtube && next.youtube.length > 0) lists = { ...lists, youtube: next.youtube }
+      sendListsNow()
+    },
+    sendKey(key) {
+      sendToTv({ v: 1, type: 'key', key })
+    },
+    control(action, value) {
+      sendToTv(action === 'seek' && typeof value === 'number' ? { v: 1, type: 'control', action, value } : { v: 1, type: 'control', action })
     },
     view: () => view,
     subscribe(listener) {

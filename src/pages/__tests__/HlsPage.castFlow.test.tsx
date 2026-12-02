@@ -429,6 +429,13 @@ describe('a cast that ends by itself', () => {
 })
 
 describe('following the TV', () => {
+  it('does not follow the TV to a Twitch channel, even one named like a stream', async () => {
+    await casting()
+    tell('aaa', 'Alpha')
+    await act(async () => fake.message({ v: 1, type: 'now', kind: 'twitch', id: 'bbb', name: 'bbb', state: 'tuning' }))
+    expect(window.location.pathname).toBe('/hls-dash/aaa')
+  })
+
   it('a remote flip takes the page to that channel, in place, without tuning anything', async () => {
     await casting()
     tell('aaa', 'Alpha')

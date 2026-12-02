@@ -1,5 +1,6 @@
 import { Cast } from 'lucide-react'
-import type { TvState } from '../../lib/cast/messages'
+import { chapterAt, clockTime } from '../../lib/cast/chapters'
+import { channelId, type TvState } from '../../lib/cast/messages'
 import { STRIP_BUTTON_LOOK } from '../chat/ChatTab'
 import { useCast } from './castContext'
 
@@ -22,8 +23,18 @@ const FRAME_STYLE = { backgroundColor: '#000', border: '2px solid var(--accent-h
  * says why the page's own stream did not go to the TV, when it cannot.
  */
 export default function CastPanel({ refused }: { refused: string | null }) {
-  const { device, now, togglePause, stop } = useCast()
+  const { device, now, sent, togglePause, stop, control } = useCast()
   const canPause = now !== null && (now.state === 'playing' || now.state === 'paused' || now.state === 'buffering')
+  // Twitch and YouTube are not Cast media: Cast's own play / pause would do nothing, so they get PRISM's message.
+  const embed = now !== null && now.kind !== 'hls' && now.kind !== 'dash'
+  const playOrPause = () => (embed ? control(now.state === 'paused' ? 'play' : 'pause') : togglePause())
+  // A recording or a video: where the TV is in it (it says so every 10 s, every second while its bar is open), and the chapter,
+  // when it is the one this tab sent (only the sender knows its chapters).
+  const at = now?.at ?? null
+  const length = now?.duration ?? null
+  const timed = at !== null && length !== null && length > 0
+  const markers = sent && now && channelId(sent) === now.id && (sent.kind === 'youtube' || sent.kind === 'twitch-vod') ? (sent.markers ?? []) : []
+  const chapter = timed ? chapterAt(markers, at) : null
   return (
     <div data-testid="cast-panel" className={FRAME} style={FRAME_STYLE}>
       <Cast size={32} aria-hidden="true" />
@@ -36,6 +47,24 @@ export default function CastPanel({ refused }: { refused: string | null }) {
       <p role="status" data-testid="cast-state" className="text-sm">
         {now ? WORDS[now.state] : 'Connecting…'}
       </p>
+      {timed && (
+        <div className="flex w-full max-w-md flex-col gap-1 text-sm">
+          {chapter && <p style={{ color: 'var(--text-primary)' }}>{chapter.title}</p>}
+          <div
+            role="progressbar"
+            aria-label="Position on the TV"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(length)}
+            aria-valuenow={Math.round(at)}
+            className="h-1 w-full overflow-hidden rounded"
+            style={{ backgroundColor: 'var(--border-accent)' }}
+          >
+            <div className="h-full" style={{ width: `${Math.min(100, (at / length) * 100)}%`, backgroundColor: 'var(--accent-green)' }} />
+          </div>
+          <p>{`${clockTime(at)} / ${clockTime(length)}`}</p>
+          {now?.ui === 'bar' && <p style={{ color: 'var(--accent-green)' }}>Player bar open on the TV</p>}
+        </div>
+      )}
       {refused && (
         <p role="status" className="text-sm" style={{ color: 'var(--accent-orange)' }}>
           {refused}
@@ -43,7 +72,7 @@ export default function CastPanel({ refused }: { refused: string | null }) {
       )}
       <div className="flex flex-wrap justify-center gap-3">
         {canPause && (
-          <button type="button" onClick={togglePause} className={BUTTON}>
+          <button type="button" onClick={playOrPause} className={BUTTON}>
             {now.state === 'paused' ? 'Play' : 'Pause'}
           </button>
         )}
