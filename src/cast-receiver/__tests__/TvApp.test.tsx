@@ -611,7 +611,7 @@ describe('what it tells PRISM', () => {
     plays(3000)
     expect(sent.map((m) => m.state)).toEqual(['idle', 'tuning', 'playing'])
     expect(sent.at(-1)).toEqual({
-      v: 1, type: 'now', id: 'news', name: 'News One', state: 'playing', kind: 'hls', login: null, reason: null, surf: { list: 'favorites', name: 'Favorites', count: 2 }, quality: null, at: null, duration: null,
+      v: 1, type: 'now', id: 'news', name: 'News One', state: 'playing', kind: 'hls', login: null, reason: null, surf: { list: 'favorites', name: 'Favorites', count: 2 }, quality: null, at: null, duration: null, ui: null,
     })
   })
 })
@@ -794,5 +794,61 @@ describe('Twitch and YouTube on the TV', () => {
     embedPlays(twitch, 10)
     press('Enter')
     expect(guide()).toBeInTheDocument()
+  })
+  /** The player's clock runs on from `from` for `ms`, a quarter second at a time. */
+  const runs = (fake: ReturnType<typeof embedFake>, from: number, ms: number) => {
+    for (let t = 250; t <= ms; t += 250) {
+      fake.sample = { time: from + t / 1000, paused: false, ended: false, stopped: false }
+      wait(250)
+    }
+  }
+
+  it('tells PRISM the bar is open and the position every second while it is', async () => {
+    await open()
+    send(watch(VOD('2231234567')))
+    twitch.report = { engine: 'twitch', step: null, duration: 3600 }
+    embedPlays(twitch, 99)
+    wait(700)
+    twitch.sample = { time: 100, paused: false, ended: false, stopped: false }
+    key('Enter')
+    expect(lastNow()).toMatchObject({ ui: 'bar', at: 100, duration: 3600 })
+    const told = sent.length
+    runs(twitch, 100, 1000)
+    expect(sent.length).toBe(told + 1)
+    expect(lastNow()).toMatchObject({ ui: 'bar', at: 101 })
+  })
+
+  it('tells the position every 10 s while a VOD plays and nothing is open', async () => {
+    await open()
+    send(watch(VOD('2231234567')))
+    twitch.report = { engine: 'twitch', step: null, duration: 3600 }
+    embedPlays(twitch, 100)
+    const told = sent.length
+    runs(twitch, 100.3, 5000)
+    expect(sent.length).toBe(told)
+    runs(twitch, 105.3, 5000)
+    expect(sent.length).toBe(told + 1)
+    expect(lastNow()).toMatchObject({ ui: null, state: 'playing' })
+    expect(lastNow().at).toBeGreaterThan(109)
+  })
+
+  it('tells nothing on a timer while a live Twitch channel plays', async () => {
+    await open()
+    send(watch(TWITCH('vio')))
+    embedPlays(twitch, 10)
+    const told = sent.length
+    runs(twitch, 10.3, 12_000)
+    expect(sent.length).toBe(told)
+  })
+
+  it("shows a tick per chapter and the current chapter's name in the bar", async () => {
+    await open()
+    send(watch({ ...YT('aqz-KE-bpKQ'), markers: [{ at: 0, title: 'Start' }, { at: 90, title: 'Part one' }, { at: 725, title: 'Part two' }] } as CastChannel))
+    youtube.report = { engine: 'youtube', step: null, duration: 3600 }
+    embedPlays(youtube, 100)
+    press('Enter')
+    const bar = screen.getByRole('status', { name: 'Player' })
+    expect(bar).toHaveTextContent('Part one')
+    expect(bar.querySelectorAll('.tv-bar-tick')).toHaveLength(3)
   })
 })

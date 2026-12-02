@@ -109,7 +109,7 @@ describe('the phase 2 messages', () => {
 
   it('reads a phase 1 TV\'s now as an HLS one, with nothing new', () => {
     expect(parseNow({ v: 1, type: 'now', id: 'news', name: 'News', state: 'playing' })).toEqual({
-      v: 1, type: 'now', id: 'news', name: 'News', state: 'playing', kind: 'hls', login: null, reason: null, surf: null, quality: null, at: null, duration: null,
+      v: 1, type: 'now', id: 'news', name: 'News', state: 'playing', kind: 'hls', login: null, reason: null, surf: null, quality: null, at: null, duration: null, ui: null,
     })
   })
 
@@ -158,5 +158,34 @@ describe('the phase 2 messages', () => {
     expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls', 'twitch', 'kick'] })).toEqual({ v: 1, type: 'caps', tv: 2, kinds: ['hls', 'twitch'] })
     expect(parseCaps({ v: 1, type: 'caps', kinds: ['hls'] })).toBeNull()
     expect(TV_KINDS).toEqual(['hls', 'dash', 'twitch', 'twitch-vod', 'youtube'])
+  })
+})
+
+describe('chapters and what is open on the TV', () => {
+  const YT = { kind: 'youtube', videoId: 'aqz-KE-bpKQ', name: 'Big Buck Bunny', live: false, logo: null, at: 0 }
+
+  it('keeps markers on a YouTube watch and caps them', () => {
+    const markers = Array.from({ length: 150 }, (_, i) => ({ at: i * 20, title: `part ${i}` }))
+    const channel = parseChannel({ ...YT, markers })
+    expect(channel && 'markers' in channel ? channel.markers : null).toHaveLength(100)
+  })
+
+  it('drops a marker with a bad time or no title, and cuts a long title', () => {
+    const channel = parseChannel({ ...YT, markers: [{ at: 0, title: 'Start' }, { at: -5, title: 'Before' }, { at: 'soon', title: 'Text' }, { at: 60, title: '  ' }, { at: 90, title: 'y'.repeat(150) }] })
+    expect(channel && 'markers' in channel ? channel.markers : null).toEqual([{ at: 0, title: 'Start' }, { at: 90, title: 'y'.repeat(100) }])
+  })
+
+  it('keeps markers on a Twitch recording, and leaves them out when there are none', () => {
+    const vod = parseChannel({ kind: 'twitch-vod', videoId: '2231234567', name: 'Last night', login: 'vio', at: 0, markers: [{ at: 0, title: 'Start' }] })
+    expect(vod).toMatchObject({ markers: [{ at: 0, title: 'Start' }] })
+    expect(parseChannel(YT)).not.toHaveProperty('markers')
+    expect(parseChannel({ ...YT, markers: 'lots' })).not.toHaveProperty('markers')
+  })
+
+  it('reads what is open on the TV, and a phase 1 TV as nothing', () => {
+    expect(parseNow({ ...NOW, ui: 'bar' })?.ui).toBe('bar')
+    expect(parseNow({ ...NOW, ui: 'guide' })?.ui).toBe('guide')
+    expect(parseNow({ ...NOW, ui: 'menu' })?.ui).toBeNull()
+    expect(parseNow(NOW)?.ui).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { PrismMark } from '../components/brand/PrismMark'
 import { entryId } from '../lib/cast/entries'
-import { channelId, isEmbed, type CastChannel, type NowMessage, type RemoteKey, type ToTv, type TvState } from '../lib/cast/messages'
+import { channelId, isEmbed, type CastChannel, type NowMessage, type RemoteKey, type ToTv, type TvState, type TvUi } from '../lib/cast/messages'
 import { BACK_AGAIN_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEvent, type RemoteState } from '../lib/cast/remote'
 import { guideGroups, NO_LISTS, surfFor, type PushedLists } from '../lib/cast/surf'
 import { createTuner, engineFor, type EngineReport, type EngineSample, type Engines } from '../lib/cast/tuner'
@@ -19,6 +19,9 @@ import { useQrStyle } from './useQrStyle'
 const TICK_MS = 250
 const BANNER_MS = 4_000
 const NO_LIST_MS = 4_000
+/** How often PRISM hears the position: every second while the bar is open (its mirror moves), every 10 s while a recording plays. */
+const BAR_TELL_MS = 1_000
+const PLAYING_TELL_MS = 10_000
 
 const SHOWS_STATE: ReadonlySet<TvState> = new Set<TvState>(['tuning', 'buffering', 'paused'])
 /** The player is asked what it is doing every tick while a channel starts, and every fourth one after. */
@@ -227,6 +230,10 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
   // The player is asked only while a debug line or the player bar is on screen: nothing is drawn again for words nobody sees.
   const debugShown = useRef(false)
   const barShown = useRef(false)
+  // What is open over the picture, for PRISM's mirror: the newest, the one last told, and the way to tell it again.
+  const uiNow = useRef<TvUi | null>(null)
+  const toldUi = useRef<TvUi | null>(null)
+  const tellNow = useRef<(() => void) | null>(null)
   useEffect(() => {
     let slow = 0
     const id = setInterval(() => {
@@ -283,8 +290,11 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
         quality: channel ? qualityLabel(report) : null,
         at: sample ? sample.time : null,
         duration: sample && typeof report.duration === 'number' ? report.duration : null,
+        ui: uiNow.current,
       })
+      toldUi.current = uiNow.current
     }
+    tellNow.current = tell
     tell()
     const off = tuner.subscribe(() => {
       const before = last
@@ -349,10 +359,19 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
   void position
 
   const showsDebug = Boolean(debug) && (Boolean(guide && channel) || Boolean(named && !guide && !card && !preview && !bar) || Boolean(message))
+  const ui: TvUi | null = guide ? 'guide' : bar ? 'bar' : card ? 'card' : null
   useLayoutEffect(() => {
     debugShown.current = showsDebug
     barShown.current = bar !== null
+    uiNow.current = ui
+    if (ui !== toldUi.current) tellNow.current?.()
   })
+  const tellEvery = ui === 'bar' ? BAR_TELL_MS : seekableKind(channel) && state === 'playing' ? PLAYING_TELL_MS : null
+  useEffect(() => {
+    if (tellEvery === null) return
+    const id = setInterval(() => tellNow.current?.(), tellEvery)
+    return () => clearInterval(id)
+  }, [tellEvery])
 
   // Squeeze-back: a picture that is on (starting, playing, paused) is never covered; PRISM's panels go beside it.
   const pictureOn = channel !== null && (state === 'tuning' || state === 'playing' || state === 'buffering' || state === 'paused')
@@ -426,7 +445,13 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
       )}
       {bar && (
         <Slot rect={slot('banner')}>
-          <TvPlayerBar name={bar.name} at={barSample ? barSample.time : null} duration={typeof barLength === 'number' && barLength > 0 ? barLength : null} paused={state === 'paused'} />
+          <TvPlayerBar
+            name={bar.name}
+            at={barSample ? barSample.time : null}
+            duration={typeof barLength === 'number' && barLength > 0 ? barLength : null}
+            paused={state === 'paused'}
+            markers={(bar.kind === 'youtube' || bar.kind === 'twitch-vod') && bar.markers ? bar.markers : []}
+          />
         </Slot>
       )}
       {card && (

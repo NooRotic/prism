@@ -1,4 +1,5 @@
 import { logoUrl, type StreamEntry } from '../streamsApi'
+import { MAX_MARKER_TITLE, MAX_MARKERS, type Marker } from './chapters'
 
 /**
  * What PRISM and the TV page say to each other. Anyone on the viewer's network can send such messages, so both sides parse
@@ -23,6 +24,10 @@ const SURF_LISTS: readonly SurfListKey[] = ['favorites', 'group', 'all', 'twitch
 export type RemoteKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'guide'
 const REMOTE_KEYS: readonly RemoteKey[] = ['up', 'down', 'left', 'right', 'ok', 'back', 'guide']
 
+/** What is open on the TV over the picture, as PRISM's remote panel mirrors it. */
+export type TvUi = 'guide' | 'bar' | 'card'
+const TV_UIS: readonly TvUi[] = ['guide', 'bar', 'card']
+
 /** Every kind a phase 2 TV plays. */
 export const TV_KINDS: ChannelKind[] = ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube']
 /** Entries per list in a `lists` message: about 20 KB, well under Cast's 64 KB. */
@@ -46,6 +51,8 @@ export interface NowMessage {
   /** Seconds into a VOD or a video, and its length. */
   at: number | null
   duration: number | null
+  /** What is open over the picture; a phase 1 TV says nothing, read as nothing open. */
+  ui: TvUi | null
 }
 
 /** PRISM to TV: play this Twitch channel, recording or YouTube video. */
@@ -124,8 +131,9 @@ export type ChannelKind = 'hls' | 'dash' | 'twitch' | 'twitch-vod' | 'youtube'
 export type EmbedChannel =
   | { kind: 'twitch'; login: string; name: string; logo: string | null }
   /** `at`: seconds into the recording. */
-  | { kind: 'twitch-vod'; videoId: string; name: string; login: string | null; at: number }
-  | { kind: 'youtube'; videoId: string; name: string; live: boolean; logo: string | null; at: number }
+  | { kind: 'twitch-vod'; videoId: string; name: string; login: string | null; at: number; markers?: Marker[] }
+  /** `markers`: the video's chapters, from its description (the TV shows them on its player bar). */
+  | { kind: 'youtube'; videoId: string; name: string; live: boolean; logo: string | null; at: number; markers?: Marker[] }
 
 export type CastChannel = CastStream | EmbedChannel
 
@@ -195,13 +203,29 @@ export function parseChannel(raw: unknown): EmbedChannel | null {
   if (rec.kind === 'twitch') return isLogin(rec.login) ? { kind: 'twitch', login: rec.login, name, logo: safeLogo(rec.logo) } : null
   if (rec.kind === 'twitch-vod') {
     if (!isVodId(rec.videoId)) return null
-    return { kind: 'twitch-vod', videoId: rec.videoId, name, login: isLogin(rec.login) ? rec.login : null, at: positionOf(rec.at) }
+    return { kind: 'twitch-vod', videoId: rec.videoId, name, login: isLogin(rec.login) ? rec.login : null, at: positionOf(rec.at), ...markersOf(rec.markers) }
   }
   if (rec.kind === 'youtube') {
     if (!isYoutubeId(rec.videoId)) return null
-    return { kind: 'youtube', videoId: rec.videoId, name, live: rec.live === true, logo: safeLogo(rec.logo), at: positionOf(rec.at) }
+    return { kind: 'youtube', videoId: rec.videoId, name, live: rec.live === true, logo: safeLogo(rec.logo), at: positionOf(rec.at), ...markersOf(rec.markers) }
   }
   return null
+}
+
+/** A channel's chapters, each with a time and a title; none at all is no `markers` key. */
+function markersOf(raw: unknown): { markers?: Marker[] } {
+  if (!Array.isArray(raw)) return {}
+  const markers: Marker[] = []
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue
+    const rec = item as Record<string, unknown>
+    if (typeof rec.at !== 'number' || !Number.isFinite(rec.at) || rec.at < 0 || typeof rec.title !== 'string') continue
+    const title = rec.title.trim().slice(0, MAX_MARKER_TITLE)
+    if (!title) continue
+    markers.push({ at: rec.at, title })
+    if (markers.length === MAX_MARKERS) break
+  }
+  return markers.length > 0 ? { markers } : {}
 }
 
 /** Cast hands over an object or, from some senders, its JSON text. */
@@ -259,6 +283,7 @@ export function parseNow(raw: unknown): NowMessage | null {
     quality: typeof rec.quality === 'string' && /^[0-9]{3,4}p(60)?$/.test(rec.quality) ? rec.quality : null,
     at: numberOrNull(rec.at),
     duration: numberOrNull(rec.duration),
+    ui: oneOf(TV_UIS, rec.ui),
   }
 }
 

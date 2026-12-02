@@ -492,7 +492,12 @@ html[data-picture='guide'] cast-media-player {
 .tv-bar-time {
   margin: 0.1rem 0;
 }
+.tv-bar-chapter {
+  margin: 0;
+  color: #b9b9c8;
+}
 .tv-bar-line {
+  position: relative;
   height: 0.25rem;
   background: rgba(255, 255, 255, 0.2);
   border-radius: 0.125rem;
@@ -501,4 +506,12 @@ html[data-picture='guide'] cast-media-player {
   height: 100%;
   background: #39ff14;
   border-radius: 0.125rem;
+}
+/* A chapter's start: a short dark notch across the line. */
+.tv-bar-tick {
+  position: absolute;
+  top: -0.125rem;
+  width: 0.125rem;
+  height: 0.5rem;
+  background: #08080c;
 }

@@ -106,11 +106,5 @@ export function qualityLabel(report: EngineReport): string | null {
   return `${report.height}p${real(report.fps) && report.fps >= 45 ? '60' : ''}`
 }
 
-/** A position or a length: m:ss under an hour, h:mm:ss from one. */
-export function clockTime(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds))
-  const two = (n: number) => String(n).padStart(2, '0')
-  const h = Math.floor(whole / 3600)
-  const m = Math.floor(whole / 60) % 60
-  return h > 0 ? `${h}:${two(m)}:${two(whole % 60)}` : `${m}:${two(whole % 60)}`
-}
+/** A position or a length: m:ss under an hour, h:mm:ss from one (shared with PRISM's cast panel). */
+export { clockTime } from '../lib/cast/chapters'
