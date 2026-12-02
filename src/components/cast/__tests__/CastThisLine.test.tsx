@@ -109,3 +109,30 @@ describe('useOnTv', () => {
     expect(hook.result.current.ended).toBe(false)
   })
 })
+
+describe('what CastThisLine sends', () => {
+  it('cuts a long name to what the TV takes, keeping whole characters', () => {
+    const cast = api(CASTING)
+    const long = '🎮'.repeat(60)
+    render(
+      <CastContext value={cast}>
+        <CastThisLine kind="youtube" pick={() => ({ kind: 'youtube', videoId: 'aqz-KE-bpKQ', name: long, live: false, logo: null, at: 0 })} onSent={() => {}} />
+      </CastContext>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+    expect(cast.watch).toHaveBeenCalledWith(expect.objectContaining({ name: '🎮'.repeat(50) }))
+  })
+
+  it('sends nothing the TV would refuse, and leaves the player here', () => {
+    const cast = api(CASTING)
+    const onSent = vi.fn()
+    render(
+      <CastContext value={cast}>
+        <CastThisLine kind="twitch" pick={() => ({ kind: 'twitch', login: 'x', name: 'x', logo: null })} onSent={onSent} />
+      </CastContext>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Put this on the TV' }))
+    expect(cast.watch).not.toHaveBeenCalled()
+    expect(onSent).not.toHaveBeenCalled()
+  })
+})

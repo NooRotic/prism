@@ -1,4 +1,4 @@
-import type { ChannelKind, EmbedChannel } from '../../lib/cast/messages'
+import { fitName, parseChannel, type ChannelKind, type EmbedChannel } from '../../lib/cast/messages'
 import { STRIP_BUTTON_LOOK } from '../chat/ChatTab'
 import { useCast } from './castContext'
 
@@ -18,8 +18,11 @@ export default function CastThisLine({ kind, pick, onSent }: CastThisLineProps) 
   if (!connected) return null
   const playing = now !== null && ON.includes(now.state)
   const canPlay = tvKinds !== null && tvKinds.includes(kind)
+  // Checked as the TV will check it (a long title cut to fit first): what the TV would ignore is not sent, and the page keeps
+  // its own player.
   const send = () => {
-    const channel = pick()
+    const picked = pick()
+    const channel = picked ? parseChannel({ ...picked, name: fitName(picked.name) }) : null
     if (!channel) return
     watch(channel)
     onSent()
