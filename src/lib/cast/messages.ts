@@ -189,6 +189,16 @@ export function nameOf(raw: unknown): string | null {
   return name.length > 0 && name.length <= MAX_NAME ? name : null
 }
 
+/** A name cut to what `nameOf` takes, at a whole character (an emoji is two UTF-16 units and is never split). */
+export function fitName(raw: string): string {
+  let out = ''
+  for (const character of raw.trim()) {
+    if (out.length + character.length > MAX_NAME) break
+    out += character
+  }
+  return out
+}
+
 const positionOf = (raw: unknown): number => (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 0)
 export const isLogin = (value: unknown): value is string => typeof value === 'string' && LOGIN_PATTERN.test(value)
 export const isVodId = (value: unknown): value is string => typeof value === 'string' && VOD_PATTERN.test(value)

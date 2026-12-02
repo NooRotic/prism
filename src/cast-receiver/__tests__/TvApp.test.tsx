@@ -851,4 +851,35 @@ describe('Twitch and YouTube on the TV', () => {
     expect(bar).toHaveTextContent('Part one')
     expect(bar.querySelectorAll('.tv-bar-tick')).toHaveLength(3)
   })
+
+  it("opens the guide with the computer's Guide key while the bar is open, and does not pause", async () => {
+    await open()
+    send(watch(VOD('2231234567')))
+    twitch.report = { engine: 'twitch', step: null, duration: 3600 }
+    embedPlays(twitch, 100)
+    press('Enter')
+    expect(screen.getByRole('status', { name: 'Player' })).toBeInTheDocument()
+    wait(700)
+    send({ v: 1, type: 'key', key: 'guide' })
+    expect(guide()).toBeInTheDocument()
+    expect(twitch.engine.control).not.toHaveBeenCalled()
+  })
+
+  it('gives the band to a notice while a picture plays: the banner steps aside, and comes back', async () => {
+    await open()
+    send(watch(TWITCH('vio')))
+    embedPlays(twitch, 10)
+    expect(banner()).toBeInTheDocument()
+    send({ v: 1, type: 'key', key: 'back' })
+    expect(screen.getByText('Press Back again to leave')).toBeInTheDocument()
+    expect(banner()).toBeNull()
+  })
+
+  it('tells no position or length for a live YouTube video', async () => {
+    await open()
+    send(watch({ ...YT('aqz-KE-bpKQ'), live: true } as CastChannel))
+    youtube.report = { engine: 'youtube', step: null, duration: 7200 }
+    embedPlays(youtube, 5000)
+    expect(lastNow()).toMatchObject({ kind: 'youtube', state: 'playing', at: null, duration: null })
+  })
 })

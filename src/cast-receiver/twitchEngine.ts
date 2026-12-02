@@ -12,6 +12,12 @@ const SDK = 'https://embed.twitch.tv/embed/v1.js'
 export const VOD_ID_PREFIX = 'v'
 /** Online, but the frame counts as covered this long: Twitch will not play it (findings 1). */
 export const BLOCKED_AFTER_MS = 8_000
+/**
+ * Each channel change gets one answer, `online` or `offline`, 1.5 to 2 s after it (lab, findings 7). Flipping faster than that,
+ * an answer can belong to the switch before; one that comes while an older switch is still unanswered is held this long, and
+ * taken as the newest switch's only if nothing else comes (Twitch can drop the answer to a switch it was overtaken on).
+ */
+export const LATE_ANSWER_MS = 2_500
 /** `setVideo`'s start time was not kept on the Gen 5: a VOD further than this from where it should be is moved there. */
 const SEEK_OFF_S = 5
 
@@ -51,6 +57,9 @@ export function createTwitchEngine(host: () => HTMLElement, parent: string, load
   /** A change asked for before the player was ready. */
   let pending: (() => void) | null = null
   let onlineSeen = false
+  /** Channel changes asked of Twitch that have not had their answer yet. */
+  let unanswered = 0
+  let held: ReturnType<typeof setTimeout> | null = null
   let started = false
   let ended = false
   let seekTo: number | null = null
@@ -76,6 +85,34 @@ export function createTwitchEngine(host: () => HTMLElement, parent: string, load
     }, BLOCKED_AFTER_MS)
   }
 
+  function dropHeld(): void {
+    if (held) clearTimeout(held)
+    held = null
+  }
+
+  /** An answer this switch can trust: offline fails it; online lets its start count (`late`: the picture may already play). */
+  function take(said: 'online' | 'offline', late: boolean): void {
+    if (said === 'offline') return fail('offline')
+    onlineSeen = true
+    arm()
+    if (late && player && !player.isPaused()) onPlay()
+  }
+
+  /** Twitch's answer to a channel change. It names no channel: while an older switch still waits, it is that one's. */
+  function answer(said: 'online' | 'offline'): void {
+    if (channel?.kind !== 'twitch') return
+    unanswered = Math.max(0, unanswered - 1)
+    dropHeld()
+    if (unanswered === 0) return take(said, false)
+    const mine = channel
+    held = setTimeout(() => {
+      held = null
+      if (channel !== mine) return
+      unanswered = 0
+      take(said, true)
+    }, LATE_ANSWER_MS)
+  }
+
   /** This tune's own start: after its `online` for a live channel, or with its own video on for a VOD. */
   function onPlay(): void {
     if (!channel || !player) return
@@ -83,8 +120,11 @@ export function createTwitchEngine(host: () => HTMLElement, parent: string, load
       if (onlineSeen) started = true
       return
     }
+    // Twitch may name the recording 'v<id>' or '<id>', and nothing at all for a moment after a change: only another recording
+    // named outright is the one before.
     const on = player.getVideo?.()
-    if (on !== undefined && on !== channel.videoId) return
+    const named = typeof on === 'string' ? on.replace(new RegExp(`^${VOD_ID_PREFIX}`), '') : ''
+    if (named !== '' && named !== channel.videoId) return
     started = true
     if (seekTo !== null) {
       if (Math.abs(player.getCurrentTime() - seekTo) > SEEK_OFF_S) player.seek(seekTo)
@@ -94,6 +134,7 @@ export function createTwitchEngine(host: () => HTMLElement, parent: string, load
 
   function build(first: TwitchChannel): void {
     const { Embed } = (window as unknown as { Twitch: TwitchSdk }).Twitch
+    unanswered = first.kind === 'twitch' ? 1 : 0
     box = document.createElement('div')
     box.style.width = '100%'
     box.style.height = '100%'
@@ -115,14 +156,8 @@ export function createTwitchEngine(host: () => HTMLElement, parent: string, load
     })
     on(Embed.VIDEO_PLAY, onPlay)
     on('playing', onPlay)
-    on('online', () => {
-      if (channel?.kind !== 'twitch') return
-      onlineSeen = true
-      arm()
-    })
-    on('offline', () => {
-      if (channel?.kind === 'twitch') fail('offline')
-    })
+    on('online', () => answer('online'))
+    on('offline', () => answer('offline'))
     on('ended', () => {
       ended = true
     })
@@ -153,16 +188,25 @@ export function createTwitchEngine(host: () => HTMLElement, parent: string, load
       seekTo = next.kind === 'twitch-vod' ? next.at : null
       step = null
       disarm()
+      dropHeld()
       sdk ??= loadScript(SDK)
       await sdk
       if (channel !== next) return // a newer load came while the script was on its way
       if (!embed) return build(next)
-      const change = () => (next.kind === 'twitch' ? player?.setChannel(next.login) : player?.setVideo(`${VOD_ID_PREFIX}${next.videoId}`, next.at))
+      const change = () => {
+        if (!player) return
+        // A recording answers no `online`: nothing from before is still awaited after it.
+        unanswered = next.kind === 'twitch' ? unanswered + 1 : 0
+        if (next.kind === 'twitch') player.setChannel(next.login)
+        else player.setVideo(`${VOD_ID_PREFIX}${next.videoId}`, next.at)
+      }
       if (player) change()
       else pending = change
     },
     stop() {
       disarm()
+      dropHeld()
+      unanswered = 0
       observer?.disconnect()
       observer = null
       box?.remove()

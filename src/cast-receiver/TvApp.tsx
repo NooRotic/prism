@@ -203,6 +203,8 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
           // Guide: closes an open guide; otherwise opens it (from a recording, through its bar: OK, then Down).
           if (message.key !== 'guide') handle({ type: 'press', key: KEY_NAMES[message.key] }, at)
           else if (handNow.current.guide) handle({ type: 'press', key: 'BrowserBack' }, at)
+          // With the bar open, OK would pause the recording: Down is the bar's own way to the guide.
+          else if (handNow.current.bar) handle({ type: 'press', key: 'ArrowDown' }, at)
           else {
             handle({ type: 'press', key: 'Enter' }, at)
             if (handNow.current.bar) handle({ type: 'press', key: 'ArrowDown' }, at)
@@ -276,7 +278,8 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
     const tell = () => {
       const channel = last.channel
       const report = liveEngine().report()
-      const sample = channel && isEmbed(channel) && channel.kind !== 'twitch' ? liveEngine().sample() : null
+      // A position only means something in a recording or an ordinary video; a live video's grows with the stream.
+      const sample = seekableKind(channel) ? liveEngine().sample() : null
       sendNow({
         v: 1,
         type: 'now',
@@ -375,7 +378,8 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
 
   // Squeeze-back: a picture that is on (starting, playing, paused) is never covered; PRISM's panels go beside it.
   const pictureOn = channel !== null && (state === 'tuning' || state === 'playing' || state === 'buffering' || state === 'paused')
-  const bannerUp = Boolean(named && !guide && !card && !bar)
+  // A notice takes the band while a picture plays ("Press Back again to leave" must be read whole); the banner comes back after.
+  const bannerUp = Boolean(named && !guide && !card && !bar && !(notice !== null && pictureOn))
   const size = hidden ? 'full' : pictureSize({ guide: Boolean(guide), card: Boolean(card), banner: bannerUp, notice: notice !== null, bar: bar !== null, playing: pictureOn })
   useLayoutEffect(() => {
     // Cast's own player is outside this page's React tree: it takes the same box through this attribute (tv.css).
@@ -440,6 +444,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
             state={preview ? null : state}
             live={preview ? true : liveOf(named)}
             debug={preview ? null : debug}
+            band={size === 'banner'}
           />
         </Slot>
       )}

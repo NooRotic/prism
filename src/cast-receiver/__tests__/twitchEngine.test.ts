@@ -1,5 +1,5 @@
 import type { CastChannel, FailReason } from '../../lib/cast/messages'
-import { BLOCKED_AFTER_MS, createTwitchEngine, VOD_ID_PREFIX } from '../twitchEngine'
+import { BLOCKED_AFTER_MS, createTwitchEngine, LATE_ANSWER_MS, VOD_ID_PREFIX } from '../twitchEngine'
 
 const TWITCH = (login: string): CastChannel => ({ kind: 'twitch', login, name: login, logo: null })
 const VOD = (videoId: string, at = 0): CastChannel => ({ kind: 'twitch-vod', videoId, name: videoId, login: 'vio', at })
@@ -237,4 +237,97 @@ it('is gone after stop, and builds a new player for the next load', async () => 
   expect(engine.sample()).toBeNull()
   await engine.load(TWITCH('vio'))
   expect(twitch.embeds).toHaveLength(2)
+})
+
+describe('answers from a switch before (flipping faster than Twitch answers)', () => {
+  async function flipped(...logins: string[]) {
+    const all = setup()
+    await all.engine.load(TWITCH('audrareins'))
+    all.twitch.ready()
+    all.twitch.fire('online')
+    all.twitch.fire('playing')
+    for (const login of logins) await all.engine.load(TWITCH(login))
+    return all
+  }
+
+  it('does not credit a late online and start from the channel before to the next one', async () => {
+    vi.useFakeTimers()
+    const { twitch, engine } = await flipped('denims', 'vio')
+    twitch.fire('online') // denims' answer, after vio was asked for
+    twitch.fire('playing')
+    expect(engine.sample()).toBeNull()
+    twitch.fire('online') // vio's own
+    twitch.fire('playing')
+    expect(engine.sample()).not.toBeNull()
+  })
+
+  it('does not fail the next channel on a late offline from the one before', async () => {
+    vi.useFakeTimers()
+    const { twitch, engine, errors } = await flipped('gone_follow', 'vio')
+    twitch.fire('offline') // the dead follow's answer
+    expect(errors).toEqual([])
+    twitch.fire('online')
+    twitch.fire('playing')
+    expect(engine.sample()).not.toBeNull()
+    vi.advanceTimersByTime(LATE_ANSWER_MS * 2)
+    expect(errors).toEqual([])
+  })
+
+  it('still fails a channel that is offline itself', async () => {
+    vi.useFakeTimers()
+    const { twitch, errors } = await flipped('denims', 'gone_follow')
+    twitch.fire('online') // denims'
+    twitch.fire('offline') // gone_follow's own
+    expect(errors).toEqual(['offline'])
+  })
+
+  it("takes an answer after a while when the switch before never answered, and counts a picture that already plays", async () => {
+    vi.useFakeTimers()
+    const { twitch, engine } = await flipped('denims', 'vio')
+    twitch.fire('online') // vio's: Twitch dropped denims' answer
+    twitch.fire('playing')
+    expect(engine.sample()).toBeNull()
+    twitch.state.paused = false
+    vi.advanceTimersByTime(LATE_ANSWER_MS)
+    expect(engine.sample()).not.toBeNull()
+  })
+
+  it('forgets what it waited for when a recording comes on', async () => {
+    vi.useFakeTimers()
+    const { twitch, engine } = await flipped('denims')
+    await engine.load(VOD('2231234567'))
+    await engine.load(TWITCH('vio'))
+    twitch.fire('online')
+    twitch.fire('playing')
+    expect(engine.sample()).not.toBeNull()
+  })
+})
+
+describe("Twitch's own name for a recording", () => {
+  it('counts a VOD as started whether Twitch names it with its v or without', async () => {
+    const { twitch, engine } = setup()
+    await engine.load(VOD('2231234567'))
+    twitch.ready()
+    twitch.state.video = 'v2231234567'
+    twitch.fire('playing')
+    expect(engine.sample()).not.toBeNull()
+  })
+
+  it('does not hold a VOD back while Twitch names no video yet', async () => {
+    const { twitch, engine } = setup()
+    await engine.load(VOD('2231234567'))
+    twitch.ready()
+    twitch.state.video = ''
+    twitch.fire('playing')
+    expect(engine.sample()).not.toBeNull()
+  })
+
+  it('still ignores a start from another recording', async () => {
+    const { twitch, engine } = setup()
+    await engine.load(VOD('2231234567'))
+    twitch.ready()
+    twitch.state.video = 'v1111111111'
+    twitch.fire('playing')
+    expect(engine.sample()).toBeNull()
+  })
 })
