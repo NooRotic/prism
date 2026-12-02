@@ -1,0 +1,202 @@
+<!doctype html>
+<!-- PRISM cast lab, the sender (tools/cast-lab, README.md there): starts the lab's tests on a Chromecast and collects their
+     log. Not product code. The receiver app is PRISM-Lab (01B82321, receiver address = this folder), or ?app=<id>.
+     With ?ns=prism&app=<staging id> it is instead the remote of PRISM's own TV page (phase 2 messages, README.md). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PRISM lab: Twitch and YouTube on the TV</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0 auto; max-width: 900px; padding: 24px 16px; background: #08080c; color: #e8e8f0; font: 16px/1.5 system-ui, sans-serif; }
+  h1 { color: #39ff14; margin: 0 0 8px; font-size: 1.5rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  label { display: flex; flex-direction: column; gap: 2px; font-size: .85rem; color: #9aa0b5; }
+  input { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid #444; background: #15151c; color: #e8e8f0; min-width: 12ch; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #444; background: #15151c; color: inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.tw { border-color: #9146ff; } button.yt { border-color: #ff0000; }
+  google-cast-launcher { width: 40px; height: 40px; cursor: pointer; --connected-color: #39ff14; --disconnected-color: #e8e8f0; }
+  pre { background: #101018; border: 1px solid #2a2a36; border-radius: 8px; padding: 12px; min-height: 240px; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+  #warn { color: #ffb020; }
+</style>
+</head>
+<body>
+<h1>PRISM lab: Twitch and YouTube on the TV</h1>
+<p id="warn" hidden></p>
+<ol id="steps">
+  <li>Type a Twitch channel that is <b>live now</b>, and paste the link (or id) of a YouTube video that is <b>live now</b>: a channel name will not do, but <code>youtube.com/@name/live</code> opens its live video, and that page's address works. Some channels refuse embedding (Lofi Girl does). The ordinary video is filled in (Big Buck Bunny).</li>
+  <li>Tap the Cast icon and pick the TV. The icon only shows once a device on this Wi-Fi can run the lab app.</li>
+  <li>Run each test (here, or ◀ ▶ on the remote). Give each one about 30 seconds, and note: picture? sound? smooth?</li>
+  <li>While one plays, press ◀ ▶ ▲ ▼ OK on the remote, and Back <b>once</b>. The log shows whether the keys still reach PRISM.</li>
+  <li>Test 7 fills the screen with one Twitch player. Type <b>two or three live channels</b>, separated by commas; ▲ ▼ on the remote change channel on that player, and OK covers the bottom of the picture with a banner for 5 seconds. The TV shows only the picture: the log is here.</li>
+  <li>Test 8 puts the player inside a page built like PRISM's TV page and changes its size by itself every 10 seconds (about 80 seconds in all), then tries the VOD. Before it: put a <b>mature</b> channel as one of the Twitch channels if you know one, and paste a VOD id (or a <code>twitch.tv/videos/…</code> link). During it: press the remote's <b>play / pause</b> once, and ▲ once to a mature channel. Leave it running about 3 minutes so an ad can show up, and note whether the picture paused at any size.</li>
+  <li>Tap <b>Copy log</b> and paste it into the chat, with what you saw and heard for each test.</li>
+</ol>
+<div class="row">
+  <label>Twitch channels (test 7: two or three, commas) <input id="channel" value="audrareins, denims, vio" placeholder="live channel, another, a third" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>YouTube live id <input id="live" placeholder="live video id" autocomplete="off" spellcheck="false"></label>
+  <label>YouTube video id <input id="video" value="aqz-KE-bpKQ" autocomplete="off" spellcheck="false"></label>
+  <label>Twitch VOD id (test 8) <input id="vod" placeholder="digits, e.g. 2231234567" autocomplete="off" spellcheck="false"></label>
+</div>
+<div class="row">
+  <google-cast-launcher id="launcher"></google-cast-launcher>
+  <button class="tw" data-arm="twitch-sdk" disabled>1 Twitch SDK</button>
+  <button class="tw" data-arm="twitch-iframe" disabled>2 Twitch iframe</button>
+  <button class="yt" data-arm="youtube-live" disabled>3 YouTube live</button>
+  <button class="yt" data-arm="youtube-video" disabled>4 YouTube video</button>
+  <button class="tw" data-arm="twitch-clear" disabled>5 Twitch, touch layer hidden</button>
+  <button class="tw" data-arm="twitch-above" disabled>6 Twitch, player above touch layer</button>
+  <button class="tw" data-arm="twitch-surf" disabled>7 Twitch surf, full screen</button>
+  <button class="tw" data-arm="twitch-prism" disabled>8 Twitch, PRISM-like page</button>
+  <button id="report" disabled>Report</button>
+  <button id="focus" disabled>Take keys back</button>
+  <button id="clear" disabled>Clear</button>
+  <button id="copy">Copy log</button>
+</div>
+<div id="prism" hidden>
+  <p>PRISM mode: this page is the remote of PRISM's own TV page (the staging app), the way the cast view will be. Watch puts the first Twitch channel on; Send lists gives the TV the channels as its Twitch Live list (▲ ▼ go through them). What the TV says (<code>now</code>, <code>caps</code>) and what this page sends go in the log.</p>
+  <div class="row">
+    <button data-key="up" disabled>▲</button>
+    <button data-key="down" disabled>▼</button>
+    <button data-key="left" disabled>◀</button>
+    <button data-key="right" disabled>▶</button>
+    <button data-key="ok" disabled>OK</button>
+    <button data-key="back" disabled>Back</button>
+    <button data-key="guide" disabled>Guide</button>
+  </div>
+  <div class="row">
+    <button data-control="play" disabled>Play</button>
+    <button data-control="pause" disabled>Pause</button>
+    <button class="tw" id="watch" disabled>Watch the first channel</button>
+    <button class="tw" id="lists" disabled>Send lists</button>
+  </div>
+</div>
+<p id="status" role="status">Loading the Cast SDK…</p>
+<pre id="log"></pre>
+<script>
+(function () {
+  // PRISM-Lab (registered 2026-11-28, receiver = this folder); ?app= overrides it.
+  var APP = new URLSearchParams(location.search).get('app') || '01B82321'
+  var QUERY = new URLSearchParams(location.search)
+  // PRISM mode talks PRISM's own namespace and messages (src/lib/cast/messages.ts, version 1) to a staging TV page.
+  var PRISM = QUERY.get('ns') === 'prism'
+  var NS = PRISM ? 'urn:x-cast:tv.nooroticx.prism' : 'urn:x-cast:tv.nooroticx.prism.lab'
+  var $ = function (id) { return document.getElementById(id) }
+  var lines = []
+  var session = null
+  function add(text) { lines.push(text); $('log').textContent = lines.join('\n'); $('log').scrollTop = 1e9 }
+  function status(text) { $('status').textContent = text }
+  function send(data) { if (session) session.sendMessage(NS, data).catch(function (e) { add('send failed: ' + e) }) }
+  function stamp() { return new Date().toTimeString().slice(0, 8) }
+  // PRISM mode logs both ways, as JSON without the version.
+  function plain(m) { var out = {}; Object.keys(m).forEach(function (k) { if (k !== 'v' && k !== 'type') out[k] = m[k] }); return m.type + ' ' + JSON.stringify(out) }
+  function sendPrism(m) { m.v = 1; add(stamp() + ' -> ' + plain(m)); send(m) }
+  // A pasted link works too: watch?v=, youtu.be/, /live/, /shorts/, /embed/ for YouTube, twitch.tv/<name> for Twitch.
+  function videoId(text) {
+    var t = (text || '').trim()
+    var m = t.match(/(?:[?&]v=|youtu\.be\/|\/live\/|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/)
+    return m ? m[1] : t
+  }
+  function channelName(text) { return (text || '').trim().replace(/^.*twitch\.tv\//i, '').split(/[/?#]/)[0] }
+  function channelNames(text) { return (text || '').split(/[,\s]+/).map(channelName).filter(Boolean) }
+  function check() {
+    if (PRISM) return true
+    var bad = ['live', 'video'].filter(function (id) { var v = videoId($(id).value); return v && !/^[A-Za-z0-9_-]{11}$/.test(v) })
+    if (bad.length) {
+      $('warn').hidden = false
+      $('warn').textContent = 'The YouTube ' + bad.join(' and ') + ' field needs a video id (11 characters) or a video link, not a channel name. For a channel that is live, open youtube.com/@name/live and paste that page’s address.'
+    } else if (/^[0-9A-F]{8}$/i.test(APP)) { $('warn').hidden = true }
+    return !bad.length
+  }
+  function settings() {
+    check()
+    var list = channelNames($('channel').value)
+    var vod = ($('vod').value || '').trim().replace(/^.*\/videos\//, '').replace(/^v/, '').split(/[?#/]/)[0]
+    send({ type: 'settings', channel: list[0] || '', channels: list, live: videoId($('live').value), video: videoId($('video').value), vod: vod })
+  }
+  function enable() { document.querySelectorAll('button[data-arm], #report, #focus, #clear, #prism button').forEach(function (b) { b.disabled = !session }) }
+  // A Twitch login is lower case (the TV refuses anything else); the name stays as typed.
+  function twitchChannels() { return channelNames($('channel').value).map(function (name) { return { login: name.toLowerCase(), name: name } }) }
+
+  if (PRISM) {
+    document.title = 'PRISM lab: remote for the TV page'
+    document.querySelector('h1').textContent = 'PRISM lab: remote for the TV page'
+    $('steps').hidden = true
+    $('prism').hidden = false
+    ;['live', 'video', 'vod'].forEach(function (id) { $(id).parentNode.hidden = true })
+    document.querySelectorAll('button[data-arm], #report, #focus, #clear').forEach(function (b) { b.hidden = true })
+  }
+
+  if (!/^[0-9A-F]{8}$/i.test(APP)) {
+    $('warn').hidden = false
+    $('warn').textContent = 'No lab app id: open this page as sender.html?app=XXXXXXXX (the app whose receiver address is this folder).'
+  } else if (PRISM && !QUERY.get('app')) {
+    // The lab app would start the lab page, which does not speak PRISM's messages.
+    $('warn').hidden = false
+    $('warn').textContent = 'PRISM mode needs the staging app: open this page as sender.html?ns=prism&app=XXXXXXXX (the app whose receiver address is the staging TV page).'
+  }
+
+  window.__onGCastApiAvailable = function (ok, reason) {
+    if (!ok) { status('Casting is not available in this browser' + (reason ? ' (' + reason + ')' : '') + '. Use Chrome on Android or a computer.'); return }
+    if (!APP) { status('Add ?app= to the address first.'); return }
+    var tries = 0
+    ;(function init() {
+      if (!window.cast || !cast.framework) { if (tries++ < 50) return setTimeout(init, 100); status('The Cast framework did not load.'); return }
+      var ctx = cast.framework.CastContext.getInstance()
+      ctx.setOptions({ receiverApplicationId: APP, autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED })
+      var showState = function () {
+        status(ctx.getCastState() === 'NO_DEVICES_AVAILABLE' ? 'No device can run this app yet. A new app can take about 15 minutes to reach the TV; restarting the TV helps.' : 'Cast state: ' + ctx.getCastState())
+      }
+      ctx.addEventListener(cast.framework.CastContextEventType.CAST_STATE_CHANGED, showState)
+      ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, function (e) {
+        var S = cast.framework.SessionState
+        if (e.sessionState === S.SESSION_STARTED || e.sessionState === S.SESSION_RESUMED) {
+          session = ctx.getCurrentSession()
+          add('== ' + session.getCastDevice().friendlyName + ' ==')
+          session.addMessageListener(NS, function (ns, text) {
+            if (PRISM) { try { add(stamp() + ' <- ' + plain(JSON.parse(text))) } catch (err) { add(stamp() + ' <- ' + text) } return }
+            try { var m = JSON.parse(text); add(m.t + '  [' + m.kind + '] ' + m.text) } catch (err) { add(text) }
+          })
+          if (PRISM) { enable(); return }
+          if (e.sessionState === S.SESSION_RESUMED) send({ type: 'history' })
+          settings()
+        } else if (e.sessionState === S.SESSION_ENDED) { add('-- session ended'); session = null }
+        else if (e.sessionState === S.SESSION_START_FAILED) add('-- session failed to start: ' + e.errorCode)
+        enable()
+      })
+      showState()
+    })()
+  }
+  document.querySelectorAll('button[data-arm]').forEach(function (b) {
+    b.onclick = function () { settings(); send({ type: 'arm', arm: b.getAttribute('data-arm') }) }
+  })
+  document.querySelectorAll('button[data-key]').forEach(function (b) {
+    b.onclick = function () { sendPrism({ type: 'key', key: b.getAttribute('data-key') }) }
+  })
+  document.querySelectorAll('button[data-control]').forEach(function (b) {
+    b.onclick = function () { sendPrism({ type: 'control', action: b.getAttribute('data-control') }) }
+  })
+  $('watch').onclick = function () {
+    var first = twitchChannels()[0]
+    if (!first) { status('Type a Twitch channel first.'); return }
+    sendPrism({ type: 'watch', channel: { kind: 'twitch', login: first.login, name: first.name, logo: null } })
+  }
+  $('lists').onclick = function () {
+    var live = twitchChannels().map(function (c) { return { login: c.login, name: c.name, game: null, logo: null } })
+    if (!live.length) { status('Type a Twitch channel first.'); return }
+    sendPrism({ type: 'lists', twitchLive: live })
+  }
+  if (!PRISM) ['channel', 'live', 'video', 'vod'].forEach(function (id) { $(id).onchange = settings; $(id).oninput = check })
+  check()
+  $('report').onclick = function () { send({ type: 'report' }) }
+  $('focus').onclick = function () { send({ type: 'focus' }) }
+  $('clear').onclick = function () { send({ type: 'clear' }) }
+  $('copy').onclick = function () { navigator.clipboard.writeText(lines.join('\n')).then(function () { status('Log copied.') }, function () { status('Could not copy: select the text and copy it.') }) }
+})()
+</script>
+<script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
+</body>
+</html>
