@@ -1,6 +1,7 @@
 # Casting: the TV keeps Twitch Live up to date with the computer's Twitch sign-in, and follows raids
 
-Status: draft, 2026-12-03 (raids added the same day), for the owner to approve. Builds on
+Status: draft, 2026-12-03 (raids, the owner's sign-out answer and "When the picture stops" added the same day), for the
+owner to approve. Builds on
 `2026-11-29-casting-phase-2-design.md` (phase 2: Twitch and YouTube on the TV) and changes one of its anti-goals (see
 "Approaches").
 
@@ -29,6 +30,11 @@ successful, pull latest etc since logged in".
 to other streamers. currently any ending of stream stops there, before a stream ends, a raid message event might be fired.
 Only add if we can support raids to new streamers". It can (see "What was checked", 8): Twitch's raid event names any
 target, followed or not. So it is in, as "Following a raid".
+
+**Owner** (after the builder check, asked whether signing out should revoke the token): "leave sign-out and do not cause
+user to need to re-login anywhere after a prism cast session. TV should keep going and if detects a dead/offline stream
+present the guide and show a '<streamer> is offline' message". So sign-out is unchanged, and "When the picture stops" is
+new.
 
 Today the computer sends the TV its live follows (`lists`, kept current by `useCastLists` while it is connected). Once the
 computer closes, nothing updates the TV: a follow who goes live never appears in Twitch Live, and one who ended stays until
@@ -90,6 +96,8 @@ out at the end of its stream, the TV moves to the raided channel within a few se
 3. The token never leaves the TV except to Twitch, and is never shown, stored or logged.
 4. **Owner** (raids): a signed-in TV playing a live Twitch channel follows that channel's raid to whichever channel it
    raids, followed or not, the way twitch.tv moves its own viewers.
+5. **Owner**: "TV should keep going": once the computer has gone, a stream that dies or goes offline on the TV opens the
+   guide with "<streamer> is offline", so the next channel is one pick away. Every TV, signed in or not.
 
 ## Non-goals
 
@@ -112,11 +120,12 @@ out at the end of its stream, the TV moves to the raided channel within a few se
 
 - The token reaching anything but Twitch's two API hosts (`id.twitch.tv`, `api.twitch.tv`), or appearing in a message
   the TV sends, a log, the console, the debug line, the screen, an address or the raid socket.
+- Anything in casting that makes the viewer sign in again, anywhere (**Owner**).
 - A signed-out phone that joins taking the TV's sign-in or list away.
 - A TV whose Twitch Live goes blank or breaks because Twitch is down or the token was refused.
 - The TV fetching the list more than twice a minute (about once, plus at most one early fetch), beyond the hourly check
   and the raid subscription's two or three calls per channel that stays on.
-- Any change in what a TV that never gets a token does, or a phase 1 TV.
+- Any change in what a TV that never gets a token does beyond "When the picture stops", or in a phase 1 TV.
 - A raid moving the TV off a channel the viewer picked after the raid began, or leaving the TV with a dead Twitch player.
 
 ## Approaches
@@ -169,11 +178,13 @@ interface TwitchSignInMessage {
   reloaded tab, which comes back under a new sender id, still take its token back.
 - When the viewer signs out (the token goes from a value to none, including PRISM's own logout after an expired session)
   and this connection was sent a token, the page sends `token: null`.
-- **The viewer's sign-out also revokes the token at Twitch** (`POST id.twitch.tv/oauth2/revoke`, as the admin sign-in
-  already does in `adminAuth.ts`). This is the only way a sign-out made in another tab, or after the computer left the
-  TV, reaches the TV: its next fetch or check gets a 401 and it drops the sign-in within a minute. **Waiting on the
-  owner** (see "Open question for the owner"); without it, such a sign-out leaves the TV refreshing until it closes, and
-  the help page says so.
+- **Sign-out stays as it is** (**Owner**: "leave sign-out"): it does not revoke the token at Twitch. So a sign-out made
+  in another tab, or after the computer left the TV, does not reach the TV, which keeps refreshing until it closes. The
+  help page says so.
+- **Nothing in casting ever makes the viewer sign in again** (**Owner**: "do not cause user to need to re-login anywhere
+  after a prism cast session"). The token works on the computer and the TV at once; the TV only checks it and uses it,
+  never revokes, renews or replaces it; a 401 on the TV changes nothing on the computer (the TV tells the computer
+  nothing about the sign-in); and the TV closing ends nothing at Twitch.
 - A page that is signed out when it connects sends nothing, so it cannot take a signed-in TV's list away (phase 2's rule
   for empty lists).
 - `lists` is sent exactly as today: it is the TV's starting list, and its fallback (rule 6 below).
@@ -262,6 +273,39 @@ TV's; the computer sends nothing new.
     again when the TV next moves to a live channel. The debug line says so.
 11. **The computer** sees the hop in `now` as any channel change, so the cast panel follows. Nothing new is sent.
 
+### When the picture stops
+
+**Owner**: "TV should keep going and if detects a dead/offline stream present the guide and show a '<streamer> is
+offline' message". This part needs no sign-in and no computer: every TV does it.
+
+Today a channel that stops leaves a message in the middle of an empty screen ("<name> is offline. Press Up or Down for
+another channel.", `failureText` in `TvApp.tsx`), and the TV closes itself after 10 minutes with no key (`idle.ts`).
+
+1. **When.** A picture that was on (playing, buffering or paused) stops for good: the tuner goes to `failed` or `ended`.
+   For Twitch that is the embed's `offline` (the stream ended), or a picture that stopped moving until the tuner called
+   it failed (a frame that died, checked 9). The same for a YouTube live video that ends, an HLS / DASH stream that
+   fails, and a recording or video that reaches its end.
+2. **Not when a tune never starts.** A channel picked with Up / Down that turns out to be offline before its picture
+   ever played keeps today's message, so Up / Down keep flipping channels instead of suddenly moving through a guide (a
+   list can be a minute behind, and flipping past a channel that just ended must stay one key).
+3. **The guide opens** on the stopped channel's group (Twitch Live for a Twitch channel, YouTube for a YouTube video, the
+   stream's own group for a list stream), standing on the channel after it, or on the group's first channel (for Twitch
+   Live, the one that went live most recently) when the stopped one has left the list. If that group is empty, on the
+   guide's first group, as the guide opens today.
+4. **The message.** For a Twitch channel that answered `offline`, the panel beside the guide that names what is on
+   (`now`, the compact banner) says "<streamer> is offline". Other stops say what they say today without the Up / Down
+   hint: "<name> has finished", "<name> is not available right now", "<name> can't be played on a TV".
+5. **It stays open** while nothing plays: the guide's 15 s close (`GUIDE_CLOSES_MS` in `remote.ts`) does not apply, so
+   the screen never sits empty. Up / Down move through it, OK tunes (picking the stopped channel tries it again, as
+   today), Back closes it and shows today's message. The TV's own idle close is unchanged: 10 minutes with nothing
+   playing and no key, and it closes, so a TV nobody is watching still turns off.
+6. **With a sign-in**, the early fetch on `offline` (rule 3 of "The TV's side") runs as the guide opens, so the ended
+   channel leaves Twitch Live and the guide shows who is live now.
+7. **A raid still wins.** If a raid from the stopped channel arrives while this guide is open (the event can come a
+   moment after the embed says `offline`, or after the frame died trying to follow the raid), the TV makes the hop and
+   the guide closes, unless the viewer has tuned something else since.
+8. **The computer** sees the open guide in `now`'s `ui`, as for a guide opened with the remote.
+
 ### Keeping the token safe
 
 1. Memory only, in the one module that uses it: never on `window`, in storage, cookies, an address or a query string.
@@ -282,12 +326,15 @@ TV's; the computer sends nothing new.
 
 ### What the screen shows
 
-- Nothing new on the TV, except the banner's "Raid from <name>" on a hop and, once a token has arrived, the debug line
+- Beyond "When the picture stops", nothing new on the TV, except the banner's "Raid from <name>" on a hop and, once a
+  token has arrived, the debug line
   (where it already shows) saying where Twitch Live came from and how old it is ("Twitch Live: TV, 40 s", "Twitch Live:
   sent") and whether raids are followed ("raids: on", "raids: off", "raids: failing"). Never the account. A TV that never
   gets a token shows exactly what it shows today.
 - The cast help page (`src/cast-receiver/help/HelpPage.tsx`) gains one line: the TV uses the computer's Twitch sign-in,
-  if it has one, to keep Twitch Live current and to follow raids, and forgets it when it closes.
+  if it has one, to keep Twitch Live current and to follow raids, and forgets it when it closes; signing out of PRISM in
+  another tab, or after the computer has left the TV, does not reach it.
+- When a stream stops, the guide and its message ("When the picture stops").
 - No setting to turn it off, and no new Matomo event.
 
 ## Deploy order
@@ -297,8 +344,8 @@ does not know. The TV first is better, so the feature works the moment the site 
 is unpublished applies: PR, merge, prod TV upload, no staging round.
 
 Raids are TV-only and need the sign-in, so they are built second, as their own step: in the same TV upload if both are
-ready, else the next one. The revoke on sign-out (if the owner says yes) is site-only and can land with the computer's
-side.
+ready, else the next one. "When the picture stops" needs neither the sign-in nor the computer: it is TV-only and can be
+built and uploaded first, on its own.
 
 ## Testing
 
@@ -306,8 +353,7 @@ side.
   phase 2 TV's `caps` without it still parses, and gets no token).
 - **The computer:** sends only to a TV that accepts it; once per connection per token, even with `caps` arriving twice;
   again on a resumed session and on a new token; `null` only on a sign-out after a token was sent on this connection;
-  nothing when signed out at connect; (if the owner says yes) a sign-out revokes the token, and a failed revoke still
-  signs out.
+  nothing when signed out at connect; sign-out itself is unchanged (no call to Twitch).
 - **The TV's sign-in**, with a fake `fetch` and a fake clock: a good token, then a fetch that becomes Twitch Live; a
   refused token or a missing scope keeps the older sign-in or list; the newest-wins rule (rule 2) with checks answering
   out of order, a refused later token, and a `null` cancelling a check in flight; `null` from the giving sender drops it,
@@ -325,6 +371,13 @@ side.
   socket each end with one live subscription; a refused subscription means no hop and no retry until the next channel;
   leaving live Twitch or losing the sign-in closes the socket; nothing is ever sent on the socket, and the token is in
   neither its address nor anything it carries.
+- **When the picture stops** (`TvApp` and `remote.ts` tests): a playing Twitch channel answering `offline` opens the
+  guide on Twitch Live, standing on the next channel (or the first when it has left the list), with "<streamer> is
+  offline" beside it; a channel that fails before it ever plays keeps today's message and Up / Down still flip; a
+  YouTube live end, an HLS failure, a dead Twitch picture and a finished recording each open the guide with their own
+  words; that guide does not close after 15 s while nothing plays; Back closes it to today's message; OK on the stopped
+  channel tries again; the idle close still comes at 10 minutes; a raid from the stopped channel hops and closes the
+  guide, and one after the viewer tuned elsewhere is ignored.
 - **Mapping and order:** rows with a bad login or name dropped, thumbnail size and host check, newest live first, ties,
   the 200 cap.
 - **No leaks:** a run through every path with a known token, asserting it appears in no `sendNow` payload, no debug line,
@@ -336,7 +389,9 @@ side.
   line says so); with chrome://inspect, Google's receiver logger prints no incoming message. Raids need a real one: put
   on a channel that is about to end (many streamers raid as they end), close the computer, and the TV should move to the
   raided channel within a few seconds; the debug line says whether the player had to be rebuilt, which answers whether
-  PRISM's embed dies on a raid (checked 9).
+  PRISM's embed dies on a raid (checked 9). A channel that ends without a raid (or any ending, on a TV not signed in)
+  should open the guide with "<streamer> is offline", and the computer may be closed throughout; afterwards the
+  computer's PRISM tab is still signed in.
 
 ## Left to the builder
 
@@ -348,15 +403,6 @@ Timers; how a check that gets no answer at all is retried; how the tuner offers 
 channel" for the raid rebuild; the socket's wait between tries; the exact debug line, banner and help page wording; test
 structure. On building it, the phase 2 spec's anti-goal ("names and ids only") and the casting entry in `CLAUDE.md` get a
 note that this design reverses it.
-
-## Open question for the owner
-
-**Should signing out of PRISM also revoke the token at Twitch?** As drafted, only the tab that handed the token over
-can take it back, and only while it is still connected. A sign-out in another tab, or after the computer has left the
-TV, never reaches it, and the TV keeps a working token (all nine of PRISM's read-only scopes) and keeps refreshing until
-it closes. Revoking on sign-out (`POST id.twitch.tv/oauth2/revoke`, which PRISM's admin sign-in already does) makes
-every sign-out reach the TV within a minute. The cost: it changes sign-out for the whole site, and the viewer's other
-open PRISM tabs lose Twitch at their next call, as they would after signing out there. The writer's pick: yes.
 
 ## Calls made by the writer, for the owner to check
 
@@ -377,14 +423,21 @@ open PRISM tabs lose Twitch at their next call, as they would after signing out 
    socket; Google's receiver logger is turned off if it logs messages.
 9. Nothing new on the TV screen beyond the debug line (once a token arrived) and the banner's "Raid from <name>"; a line
    on the cast help page; no account shown anywhere; no setting to turn it off; no new counting.
-10. The TV deploys first (either order is safe); raids are built second.
+10. The TV deploys first (either order is safe); raids are built second; "When the picture stops" can go first of all.
 11. Twitch Live keeps the computer's order: newest live first.
 12. Raid hops are automatic, with no prompt, and only on a signed-in TV playing a live Twitch channel.
 13. The TV listens to a channel once it has been on 5 s, with one subscription at a time; the socket is open only while
     it has one.
 14. Only a raid from the channel playing now moves the TV; the raided channel is not added to Twitch Live.
 15. If a hop's channel change gets no answer, one new Twitch player for the target.
-16. A raid missed while the socket was down is missed: the stream ends as today.
+16. A raid missed while the socket was down is missed: the stream then ends, and the guide opens.
+17. The guide opens only when a picture that was on stops (failed or ended, every kind, a finished recording too); a
+    channel that fails before it ever plays keeps today's message, so Up / Down keep flipping.
+18. That guide opens on the stopped channel's group, on the channel after it; it stays open while nothing plays; Back
+    gives today's message; the TV still closes itself after 10 minutes with nothing playing and no key.
+19. A raid that arrives after the stop still makes the hop and closes the guide.
+20. A sign-out from the tab that gave the token still drops the TV's sign-in (`null`): the picture plays on, only the
+    list's refresh and raids stop. Sign-out elsewhere does not reach the TV.
 
 ## Ideas for later (not in this design)
 
