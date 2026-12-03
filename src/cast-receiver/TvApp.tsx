@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { PrismMark } from '../components/brand/PrismMark'
 import { entryId } from '../lib/cast/entries'
-import { channelId, isEmbed, type CastChannel, type NowMessage, type RemoteKey, type ToTv, type TvState, type TvUi } from '../lib/cast/messages'
+import { channelId, isEmbed, type CastChannel, type FailReason, type NowMessage, type RemoteKey, type ToTv, type TvState, type TvUi } from '../lib/cast/messages'
 import { BACK_AGAIN_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEvent, type RemoteState } from '../lib/cast/remote'
-import { guideGroups, NO_LISTS, surfFor, type PushedLists } from '../lib/cast/surf'
+import { guideGroups, guideKeyFor, NO_LISTS, surfFor, type PushedLists } from '../lib/cast/surf'
 import { createTuner, engineFor, type EngineReport, type EngineSample, type Engines } from '../lib/cast/tuner'
 import TvBanner from './TvBanner'
 import TvClock from './TvClock'
@@ -12,7 +12,7 @@ import TvPlayerBar from './TvPlayerBar'
 import TvShareCard from './TvShareCard'
 import { idleAction } from './idle'
 import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
-import { debugLine, qualityLabel } from './tvText'
+import { debugLine, qualityLabel, stopText } from './tvText'
 import { useChannelList } from './useChannelList'
 import { useQrStyle } from './useQrStyle'
 
@@ -24,6 +24,8 @@ const BAR_TELL_MS = 1_000
 const PLAYING_TELL_MS = 10_000
 
 const SHOWS_STATE: ReadonlySet<TvState> = new Set<TvState>(['tuning', 'buffering', 'paused'])
+/** A picture that was on: going from one of these to failed or ended is a stop, and opens the guide. */
+const WAS_ON: ReadonlySet<TvState> = new Set<TvState>(['playing', 'buffering', 'paused'])
 /** The player is asked what it is doing every tick while a channel starts, and every fourth one after. */
 const SLOW_POLL_TICKS = 4
 
@@ -67,14 +69,10 @@ const seekableKind = (channel: CastChannel | null): boolean => channel?.kind ===
 
 const platformOf = (channel: CastChannel): string | null => (channel.kind === 'twitch' || channel.kind === 'twitch-vod' ? 'Twitch' : channel.kind === 'youtube' ? 'YouTube' : null)
 
-/** Why a channel is not on, in words; null when it plays. */
-function failureText(channel: CastChannel, state: TvState, reason: string | null): string | null {
-  const name = channel.name
-  if (state === 'ended') return `${name} has finished. Press Up or Down for another channel.`
-  if (state !== 'failed') return null
-  if (reason === 'offline') return `${name} is offline. Press Up or Down for another channel.`
-  if (reason === 'not-embeddable') return `${name} can't be played on a TV. Press Up or Down for another channel.`
-  return `${name} is not available right now. Press Up or Down for another channel.`
+/** Why a channel is not on, in words, with the way on; null when it plays. */
+function failureText(channel: CastChannel, state: TvState, reason: FailReason | null): string | null {
+  const text = stopText(channel.name, state, reason)
+  return text === null ? null : `${text}. Press Up or Down for another channel.`
 }
 
 /** PRISM on the TV: the picture is one of three players; everything PRISM draws, and the remote, is here. */
@@ -173,6 +171,12 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
     },
     [tuner, refreshIfOld, say, leave, seekBy],
   )
+
+  // For the tuner's listener, which outlives any one handle.
+  const handleNow = useRef(handle)
+  useLayoutEffect(() => {
+    handleNow.current = handle
+  }, [handle])
 
   // Layout effects: a load or a key can arrive as soon as the page is there.
   useLayoutEffect(
@@ -312,6 +316,10 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
         setPlayer({ report: { engine: liveEngine().report().engine, step: null }, at })
         setPosition(null)
       } else if (last.state === 'playing') setTiming((t) => (t.startedInMs === null ? { ...t, startedInMs: at - t.tuneAt } : t))
+      // A picture that was on and stopped for good opens the guide on the channel after it (a tune that never started does not).
+      if (last.channel && last.channel === before.channel && WAS_ON.has(before.state) && (last.state === 'failed' || last.state === 'ended')) {
+        handleNow.current({ type: 'stopped', groupKey: guideKeyFor(last.channel, surfNow.current), stoppedId: entryId(last.channel) }, at)
+      }
       // After a stall too: closing the moment the picture moved again flashed the banner and the squeeze (the owner, 2026-12-03).
       if (last.state === 'playing' && (before.state === 'tuning' || before.state === 'failed' || before.state === 'buffering')) {
         if (timer) clearTimeout(timer)
@@ -432,6 +440,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
             state={state}
             live={liveOf(channel)}
             debug={debug}
+            note={stopText(channel.name, state, reason)}
             compact
           />
         </Slot>

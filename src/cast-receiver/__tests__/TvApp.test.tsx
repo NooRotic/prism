@@ -366,11 +366,18 @@ describe('when it does not play', () => {
     expect(sent.at(-1)).toMatchObject({ id: 'news', state: 'failed' })
   })
 
-  it('says so at once on an error, and tunes it again on OK, OK', async () => {
-    await playing()
-    sample = null
+  /** A channel whose picture never started: it keeps the message, so Up and Down keep flipping. */
+  async function neverPlayed() {
+    await open()
+    act(() => senderLoad(SENT, DATA))
+    wait(250)
     act(() => engineError(null))
+  }
+
+  it('says so at once on an error before the picture started, and tunes it again on OK, OK', async () => {
+    await neverPlayed()
     expect(screen.getByText(FAILED)).toBeInTheDocument()
+    expect(guide()).toBeNull()
     press('Enter')
     press('Enter')
     expect(loads.map((s) => s.id)).toEqual(['news'])
@@ -379,18 +386,21 @@ describe('when it does not play', () => {
   })
 
   it('steps aside for the names of a flip', async () => {
-    await playing()
-    sample = null
-    act(() => engineError(null))
+    await neverPlayed()
     press('ArrowDown')
     expect(screen.queryByText(FAILED)).toBeNull()
     expect(banner()).toHaveTextContent('Retro Films')
   })
 
-  it('says when a recording has finished', async () => {
+  it('opens the guide when a recording has finished, and Back gives the message', async () => {
     await playing()
     sample = { time: 60, paused: false, ended: true, stopped: false }
     wait(250)
+    expect(guide()).toBeInTheDocument()
+    expect(now()).toHaveTextContent('News One has finished')
+    expect(screen.queryByRole('alert')).toBeNull()
+    press('BrowserBack')
+    expect(guide()).toBeNull()
     expect(screen.getByText('News One has finished. Press Up or Down for another channel.')).toBeInTheDocument()
   })
 
@@ -424,8 +434,8 @@ describe('the share card', () => {
   })
 
   it('says a channel that is not working is not working', async () => {
-    await playing()
-    sample = null
+    await open()
+    act(() => senderLoad(SENT, DATA))
     act(() => engineError(null))
     press('ArrowRight')
     expect(card()).toHaveTextContent('Not available right now')
@@ -494,9 +504,8 @@ describe('the clock', () => {
   })
 
   it('is not over a channel that does not play', async () => {
-    await playing()
-    plays(6000)
-    sample = null
+    await open()
+    act(() => senderLoad(SENT, DATA))
     act(() => engineError(null))
     expect(clock()).toBeNull()
   })
@@ -513,9 +522,9 @@ describe('the debug line', () => {
   })
 
   it('puts the player’s error under a channel that does not play', async () => {
-    await playing()
+    await open()
+    act(() => senderLoad(SENT, DATA))
     report = { engine: 'shaka', step: 'ERROR 905' }
-    sample = null
     act(() => engineError(null))
     wait(1000)
     expect(document.querySelector('.tv-message')).toHaveTextContent(/ERROR 905/)
@@ -667,7 +676,7 @@ describe('squeeze-back', () => {
   it('keeps the picture full when nothing plays, so a failure message may sit over it', async () => {
     await playing()
     act(() => engineError(null))
-    press('Enter')
+    expect(guide()).toBeInTheDocument()
     expect(document.documentElement.dataset.picture).toBe('full')
   })
 })
@@ -899,5 +908,79 @@ describe('Twitch and YouTube on the TV', () => {
     youtube.report = { engine: 'youtube', step: null, duration: 7200 }
     embedPlays(youtube, 5000)
     expect(lastNow()).toMatchObject({ kind: 'youtube', state: 'playing', at: null, duration: null })
+  })
+
+  describe('when the picture stops', () => {
+    it('opens the guide on Twitch Live, on the next channel, saying the streamer is offline', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      expect(guide()).toBeInTheDocument()
+      expect(document.querySelector('.tv-guide-label')).toHaveTextContent('Twitch Live')
+      expect(highlighted()).toHaveTextContent('vio')
+      expect(now()).toHaveTextContent('denims is offline')
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(lastNow()).toMatchObject({ state: 'failed', reason: 'offline', ui: 'guide' })
+    })
+
+    it('stands on the first of Twitch Live when the channel is not in it', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('raided')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      expect(highlighted()).toHaveTextContent('audrareins')
+    })
+
+    it('keeps the message for a channel that never played, so Up and Down keep flipping', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      twitch.fail('offline')
+      expect(guide()).toBeNull()
+      expect(screen.getByRole('alert')).toHaveTextContent('denims is offline. Press Up or Down for another channel.')
+    })
+
+    it('stays open while nothing plays, and the TV still leaves after 10 quiet minutes', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      wait(60_000)
+      expect(guide()).toBeInTheDocument()
+      expect(leave).not.toHaveBeenCalled()
+      wait(10 * 60_000)
+      expect(leave).toHaveBeenCalled()
+    })
+
+    it('tunes the channel picked in it, and the stopped one again on OK', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      press('Enter')
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(expect.objectContaining({ login: 'vio' }))
+      expect(guide()).toBeNull()
+    })
+
+    it('says an ended stream from the list is not available, in its own group', async () => {
+      await playing()
+      act(() => engineError(null))
+      expect(guide()).toBeInTheDocument()
+      expect(now()).toHaveTextContent('News One is not available right now')
+    })
+
+    it('leaves a flip that waits alone', async () => {
+      await playing()
+      key('ArrowDown')
+      sample = null
+      act(() => engineError(null))
+      expect(guide()).toBeNull()
+      expect(banner()).toHaveTextContent('Retro Films')
+    })
   })
 })
