@@ -11,6 +11,7 @@ import TvGuide from './TvGuide'
 import TvPlayerBar from './TvPlayerBar'
 import TvShareCard from './TvShareCard'
 import { idleAction } from './idle'
+import type { Raid, RaidStatus, RaidWatch } from './raids'
 import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
 import { debugLine, qualityLabel, signInLine, stopText } from './tvText'
 import { twitchLiveFrom, type SignInView, type TwitchSignIn } from './twitchSignIn'
@@ -29,6 +30,13 @@ const SHOWS_STATE: ReadonlySet<TvState> = new Set<TvState>(['tuning', 'buffering
 const WAS_ON: ReadonlySet<TvState> = new Set<TvState>(['playing', 'buffering', 'paused'])
 /** The player is asked what it is doing every tick while a channel starts, and every fourth one after. */
 const SLOW_POLL_TICKS = 4
+/** A live Twitch channel on this long has its raids followed: flipping through channels costs no calls (spec, raid rule 2). */
+export const FOLLOW_AFTER_MS = 5_000
+/**
+ * A raid's hop still starting after this long gets a new Twitch player, once (raid rule 7): the old one may have died trying
+ * to follow the raid itself. A channel change plays in 2 to 3 s on the Gen 5, so 15 s is well past a slow one.
+ */
+export const HOP_REBUILD_MS = 15_000
 
 /** The computer's remote panel, as the keys the TV's own remote sends ('guide' is worked out from what is open). */
 const KEY_NAMES: Record<Exclude<RemoteKey, 'guide'>, string> = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', ok: 'Enter', back: 'BrowserBack' }
@@ -43,6 +51,15 @@ export interface TvAppProps {
   onMessage(listener: (message: ToTv, senderId: string) => void): () => void
   /** The TV's Twitch sign-in; without one, the TV is never signed in (Twitch Live is the computer's list, as before). */
   twitch?: TwitchSignIn
+  /** Makes the raid watch, once, with the TV's own hop; without it, a raid is not followed. */
+  raids?: (onRaid: (raid: Raid) => void) => RaidWatch
+}
+
+/** The channel a raid moved the TV to, who raided, and whether it has had its one new player. */
+interface Hop {
+  channel: CastChannel
+  fromName: string
+  rebuilt: boolean
 }
 
 const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, own: null, failing: false, ids: new Map() }
@@ -91,7 +108,7 @@ function failureText(channel: CastChannel, state: TvState, reason: FailReason | 
 }
 
 /** PRISM on the TV: the picture is one of three players; everything PRISM draws, and the remote, is here. */
-export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEVER_SIGNED_IN }: TvAppProps) {
+export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEVER_SIGNED_IN, raids }: TvAppProps) {
   const [tuner] = useState(() => createTuner(engines, () => performance.now()))
   const view = useSyncExternalStore(tuner.subscribe, tuner.view)
   const { list, refreshIfOld } = useChannelList()
@@ -198,6 +215,73 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
   useLayoutEffect(() => {
     handleNow.current = handle
   }, [handle])
+
+  // Raids (spec "Following a raid"): one watch for the page's life, told which live Twitch channel to listen to.
+  const [makeRaids] = useState(() => raids)
+  const raidWatch = useRef<RaidWatch | null>(null)
+  const [raidStatus, setRaidStatus] = useState<RaidStatus | null>(() => (raids ? 'off' : null))
+  const [hop, setHop] = useState<Hop | null>(null)
+  /** The hop as the tuner's listener and the timers see it, kept with the state drawn. */
+  const hopNow = useRef<Hop | null>(null)
+  const keepHop = useCallback((next: Hop | null) => {
+    hopNow.current = next
+    setHop(next)
+  }, [])
+  /** The hop's channel again on a new Twitch player: once, and only while it is still the channel on. */
+  const rebuild = useCallback(() => {
+    const current = hopNow.current
+    if (!current || current.rebuilt || tuner.view().channel !== current.channel) return
+    keepHop({ ...current, rebuilt: true })
+    tuner.tune(current.channel, { fresh: true })
+  }, [tuner, keepHop])
+  const onRaid = useCallback(
+    (raid: Raid) => {
+      const playing = tuner.view().channel
+      // A raid from a channel the viewer has left (it began as they flipped) is not theirs to follow.
+      if (playing?.kind !== 'twitch' || playing.login !== raid.fromLogin) return
+      const target: CastChannel = { kind: 'twitch', login: raid.toLogin, name: raid.toName, logo: null }
+      keepHop({ channel: target, fromName: raid.fromName, rebuilt: false })
+      tuner.tune(target)
+      handle({ type: 'hopped' }, performance.now())
+    },
+    [tuner, keepHop, handle],
+  )
+  const onRaidNow = useRef(onRaid)
+  useLayoutEffect(() => {
+    onRaidNow.current = onRaid
+  }, [onRaid])
+  useEffect(() => {
+    if (!makeRaids) return
+    const watch = makeRaids((raid) => onRaidNow.current(raid))
+    raidWatch.current = watch
+    const off = watch.subscribe(() => setRaidStatus(watch.status()))
+    return () => {
+      off()
+      watch.dispose()
+      if (raidWatch.current === watch) raidWatch.current = null
+    }
+  }, [makeRaids])
+  // Listened to once a live Twitch channel has been on 5 s while signed in; anything else stops the listening at once.
+  const followLogin = signIn.signedIn && view.channel?.kind === 'twitch' ? view.channel.login : null
+  useEffect(() => {
+    const watch = raidWatch.current
+    if (!watch) return
+    if (followLogin === null) {
+      watch.follow(null)
+      return
+    }
+    const timer = setTimeout(() => watch.follow(followLogin), FOLLOW_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [followLogin])
+  // A hop still starting after 15 s may be on a player that died following the raid: it gets a new one.
+  const hopWaiting = hop !== null && !hop.rebuilt ? hop.channel : null
+  useEffect(() => {
+    if (hopWaiting === null) return
+    const timer = setTimeout(() => {
+      if (tuner.view().state === 'tuning') rebuild()
+    }, HOP_REBUILD_MS)
+    return () => clearTimeout(timer)
+  }, [hopWaiting, tuner, rebuild])
 
   // Layout effects: a load or a key can arrive as soon as the page is there.
   useLayoutEffect(
@@ -363,12 +447,17 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
         setFresh(last.channel)
         timer = setTimeout(() => setFresh(null), BANNER_MS)
       }
+      // A raid's hop is forgotten once another channel is on, and gets its new player at once if it fails, unexplained,
+      // before it plays. Last, as a new player tunes again and so calls this listener again from inside it.
+      const hopped = hopNow.current
+      if (hopped && last.channel !== hopped.channel) keepHop(null)
+      else if (hopped && !hopped.rebuilt && last.state === 'failed' && last.reason === null && before.state !== 'failed') rebuild()
     })
     return () => {
       off()
       if (timer) clearTimeout(timer)
     }
-  }, [tuner, sendNow, liveEngine, twitch])
+  }, [tuner, sendNow, liveEngine, twitch, keepHop, rebuild])
 
   const { channel, state, reason } = view
   /** HLS / DASH only: the share card and the list's own row (flag, group) are the streams'. */
@@ -392,7 +481,10 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
   const playingId = channel ? entryId(channel) : null
   const surfAt = playingId === null ? -1 : context.surf.findIndex((s) => s.id === playingId)
   const twitchSource = signIn.own !== null && twitchLive === signIn.own.entries ? 'tv' : 'sent'
-  const signInText = signInLine(signIn, twitchSource, wallNow, null)
+  const signInText = signInLine(signIn, twitchSource, wallNow, raidStatus)
+  const hopHere = hop !== null && channel === hop.channel ? hop : null
+  const hopNote = hopHere && state === 'tuning' ? `Raid from ${hopHere.fromName}` : null
+  const raidText = hopHere?.rebuilt ? 'raid: new player' : null
   const playerLine = channel
     ? debugLine({
         state,
@@ -404,7 +496,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
         place: surfAt === -1 ? null : { at: surfAt + 1, of: context.surf.length },
       }) || null
     : null
-  const debug = channel ? [playerLine, signInText].filter((part): part is string => Boolean(part)).join(' · ') || null : null
+  const debug = channel ? [playerLine, signInText, raidText].filter((part): part is string => Boolean(part)).join(' · ') || null : null
   // The bar reads the player itself as it opens; the ticks after (setPosition) draw it again as the picture moves.
   const barSample = bar ? liveEngine().sample() : null
   const barLength = bar ? liveEngine().report().duration : undefined
@@ -494,6 +586,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
             state={preview ? null : state}
             live={preview ? true : liveOf(named)}
             debug={preview ? null : debug}
+            note={preview ? null : hopNote}
             band={size === 'banner'}
           />
         </Slot>

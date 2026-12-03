@@ -6,8 +6,9 @@ import type { CastChannel, CastLoadData, CastStream, FailReason, NowMessage, ToT
 import type { CastEngine, EngineReport, EngineSample, PlayEngine } from '../../lib/cast/tuner'
 import { loadStreamSnapshot, refreshStreamSnapshot, type StreamEntry, type StreamSnapshot } from '../../lib/streamsApi'
 import { fetchTvSettings } from '../../lib/tvSettingsApi'
-import TvApp, { type TvAppProps } from '../TvApp'
-import type { SignInView, TwitchSignIn } from '../twitchSignIn'
+import TvApp, { FOLLOW_AFTER_MS, HOP_REBUILD_MS, type TvAppProps } from '../TvApp'
+import { createRaidWatch, EVENTSUB_URL, type Raid, type RaidStatus, type RaidWatch, type SocketLike } from '../raids'
+import { createTwitchSignIn, type FetchFn, type SignInView, type TwitchSignIn } from '../twitchSignIn'
 
 vi.mock('../../lib/streamsApi', async (original) => ({ ...(await original<object>()), loadStreamSnapshot: vi.fn(), refreshStreamSnapshot: vi.fn() }))
 vi.mock('../../lib/tvSettingsApi', () => ({ fetchTvSettings: vi.fn() }))
@@ -1070,6 +1071,247 @@ describe('Twitch and YouTube on the TV', () => {
       set({ given: true, signedIn: true, own: { entries: OWN, at: Date.now() } })
       wait(250)
       expect(banner()).toHaveTextContent(/Twitch Live: TV, \d+ s/)
+    })
+  })
+
+  describe('following a raid', () => {
+    const AUDRA = TWITCH('audrareins')
+    const COHH: CastChannel = { kind: 'twitch', login: 'cohhcarnage', name: 'CohhCarnage', logo: null }
+    const RAID: Raid = { fromLogin: 'audrareins', fromName: 'AudraReins', toLogin: 'cohhcarnage', toName: 'CohhCarnage' }
+
+    /** The raid watch, standing in: which channel it is told to follow, and a raid sent by hand. */
+    function fakeRaids() {
+      let onRaid: ((raid: Raid) => void) | null = null
+      let status: RaidStatus = 'off'
+      const listeners = new Set<() => void>()
+      const follow = vi.fn<(login: string | null) => void>()
+      const watch: RaidWatch = {
+        follow,
+        status: () => status,
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        dispose: vi.fn(),
+      }
+      const factory = vi.fn((given: (raid: Raid) => void) => {
+        onRaid = given
+        return watch
+      })
+      const raid = (r: Raid) => act(() => onRaid?.(r))
+      const setStatus = (next: RaidStatus) =>
+        act(() => {
+          status = next
+          listeners.forEach((listener) => listener())
+        })
+      return { factory, follow, watch, raid, setStatus }
+    }
+
+    async function signedIn() {
+      const fake = fakeSignIn({ given: true, signedIn: true })
+      const raids = fakeRaids()
+      await open(LIST, { twitch: fake.signIn, raids: raids.factory })
+      return { ...fake, raids }
+    }
+
+    it('follows a live Twitch channel’s raids once it has been on 5 s, and says so in the debug line', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS - 1)
+      expect(raids.follow).not.toHaveBeenCalledWith('audrareins')
+      wait(1)
+      expect(raids.follow).toHaveBeenLastCalledWith('audrareins')
+      raids.setStatus('on')
+      wait(250)
+      expect(banner()).toHaveTextContent('raids: on')
+    })
+
+    it('follows nothing at once for a stream from the list, or when the sign-in is dropped', async () => {
+      const { raids, set } = await signedIn()
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS)
+      act(() => senderLoad(SENT, DATA))
+      expect(raids.follow).toHaveBeenLastCalledWith(null)
+      send(watch(TWITCH('vio')))
+      wait(FOLLOW_AFTER_MS)
+      expect(raids.follow).toHaveBeenLastCalledWith('vio')
+      set({ signedIn: false })
+      expect(raids.follow).toHaveBeenLastCalledWith(null)
+    })
+
+    it('never follows a channel flipped past within 5 s', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      wait(3_000)
+      send(watch(TWITCH('denims')))
+      wait(FOLLOW_AFTER_MS)
+      expect(raids.follow).not.toHaveBeenCalledWith('audrareins')
+      expect(raids.follow).toHaveBeenLastCalledWith('denims')
+    })
+
+    it('a raid from the playing channel tunes the raided one, says who raided, and opens no guide', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      expect(banner()).toHaveTextContent('CohhCarnage')
+      expect(banner()).toHaveTextContent('Raid from AudraReins')
+      expect(guide()).toBeNull()
+      expect(lastNow()).toMatchObject({ name: 'CohhCarnage', kind: 'twitch', state: 'tuning' })
+    })
+
+    it('a raid from a channel the viewer has left is ignored', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      send(watch(TWITCH('denims')))
+      raids.raid(RAID)
+      expect(twitch.engine.load).not.toHaveBeenCalledWith(COHH)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(TWITCH('denims'))
+    })
+
+    it('a raid while the stopped channel’s guide is open closes it and tunes the raided channel', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      expect(guide()).toBeInTheDocument()
+      raids.raid(RAID)
+      expect(guide()).toBeNull()
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+    })
+
+    it('builds a new player for a hop still starting after 15 s, once', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      twitch.sample = null // the old player died following the raid: it says nothing more
+      const loadsBefore = twitch.engine.load.mock.calls.length
+      wait(HOP_REBUILD_MS - 1)
+      expect(twitch.engine.stop).not.toHaveBeenCalled()
+      wait(1)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(twitch.engine.load).toHaveBeenCalledTimes(loadsBefore + 1)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      expect(banner()).toHaveTextContent('raid: new player')
+      wait(HOP_REBUILD_MS)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('builds a new player at once when the hop fails with no reason, once', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      twitch.fail(null)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      twitch.fail(null)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('alert')).toHaveTextContent('CohhCarnage is not available right now')
+    })
+
+    it('a hop that plays needs no new player', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      embedPlays(twitch, 0)
+      wait(HOP_REBUILD_MS)
+      expect(twitch.engine.stop).not.toHaveBeenCalled()
+    })
+
+    it('without a raid watch, nothing is followed and the TV works as before', async () => {
+      const { signIn } = fakeSignIn({ given: true, signedIn: true })
+      await open(LIST, { twitch: signIn })
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS)
+      expect(banner()).not.toHaveTextContent('raids:')
+    })
+
+    it('the token is in nothing the TV shows, tells, logs or opens, through sign-in, fetch, failure, raid and drop', async () => {
+      const TOKEN = 'abcdefghij0123456789abcdefghij'
+      const consoles = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => {}))
+      let liveAnswers = 0
+      const answer = (status: number, body: unknown) => ({ status, json: async () => body })
+      const fetchFn = vi.fn<FetchFn>(async (url, init) => {
+        if (url === 'https://id.twitch.tv/oauth2/validate') return answer(200, { client_id: 'cid', user_id: 'u1', login: 'viewer', scopes: ['user:read:follows'], expires_in: 3600 })
+        if (url.includes('/helix/streams/followed')) {
+          liveAnswers += 1
+          // The first fetch fails; the next brings the list.
+          return liveAnswers === 1
+            ? answer(500, { message: `bad ${TOKEN}` })
+            : answer(200, { data: [{ user_id: '11', user_login: 'audrareins', user_name: 'AudraReins', game_name: 'Art', thumbnail_url: null, started_at: '2026-12-03T10:00:00Z' }], pagination: {} })
+        }
+        if (url.includes('/helix/users?login=')) return answer(200, { data: [{ id: '11', login: 'audrareins' }] })
+        if (url.endsWith('/helix/eventsub/subscriptions') && init?.method === 'POST') return answer(202, { data: [{ id: 'sub1' }] })
+        return answer(204, null)
+      })
+      const sockets: (SocketLike & { url: string })[] = []
+      const signIn = createTwitchSignIn(fetchFn)
+      const flush = () =>
+        act(async () => {
+          for (let i = 0; i < 20; i += 1) await Promise.resolve()
+        })
+      await open(LIST, {
+        twitch: signIn,
+        raids: (onRaid) =>
+          createRaidWatch({
+            helix: signIn.helix,
+            idOf: (login) => signIn.view().ids.get(login) ?? null,
+            open: (url) => {
+              const socket = { url, onmessage: null, onclose: null, close: () => {} }
+              sockets.push(socket)
+              return socket
+            },
+            onRaid,
+          }),
+      })
+      send({ v: 1, type: 'twitch-sign-in', token: TOKEN }, 'laptop')
+      await flush()
+      expect(signIn.view()).toMatchObject({ signedIn: true, failing: true })
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      wait(FOLLOW_AFTER_MS)
+      await flush()
+      expect(sockets.map((s) => s.url)).toEqual([EVENTSUB_URL])
+      act(() => sockets[0].onmessage?.({ data: JSON.stringify({ metadata: { message_type: 'session_welcome' }, payload: { session: { id: 'session1', keepalive_timeout_seconds: 30 } } }) }))
+      await flush()
+      act(() =>
+        sockets[0].onmessage?.({
+          data: JSON.stringify({
+            metadata: { message_type: 'notification' },
+            payload: {
+              subscription: { id: 'sub1', type: 'channel.raid' },
+              event: { from_broadcaster_user_id: '11', from_broadcaster_user_login: 'audrareins', from_broadcaster_user_name: 'AudraReins', to_broadcaster_user_id: '22', to_broadcaster_user_login: 'cohhcarnage', to_broadcaster_user_name: 'CohhCarnage', viewers: 5 },
+            },
+          }),
+        }),
+      )
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      wait(60_000)
+      await flush()
+      expect(signIn.view().failing).toBe(false)
+      send({ v: 1, type: 'twitch-sign-in', token: null }, 'laptop')
+      expect(signIn.view().signedIn).toBe(false)
+      wait(1_000)
+
+      expect(liveAnswers).toBeGreaterThanOrEqual(2)
+      expect(JSON.stringify(sent)).not.toContain(TOKEN)
+      for (const spy of consoles) for (const call of spy.mock.calls) expect(call.map(String).join(' ')).not.toContain(TOKEN)
+      expect(document.body.textContent).not.toContain(TOKEN)
+      for (const socket of sockets) expect(socket.url).not.toContain(TOKEN)
+      for (const [url, init] of fetchFn.mock.calls) {
+        expect(url).not.toContain(TOKEN)
+        if (JSON.stringify(init ?? {}).includes(TOKEN)) expect(url.startsWith('https://id.twitch.tv/oauth2/validate') || url.startsWith('https://api.twitch.tv/helix/')).toBe(true)
+      }
+      consoles.forEach((spy) => spy.mockRestore())
+      signIn.dispose()
     })
   })
 })

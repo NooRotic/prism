@@ -59,6 +59,12 @@ export function openWebSocket(url: string): SocketLike {
   return socket
 }
 
+/** The watch as the TV page makes it: Twitch called through the sign-in, ids from its own Twitch Live, the browser's socket. */
+export const raidsFor =
+  (twitch: TwitchSignIn) =>
+  (onRaid: (raid: Raid) => void): RaidWatch =>
+    createRaidWatch({ helix: twitch.helix, idOf: (login) => twitch.view().ids.get(login) ?? null, open: openWebSocket, onRaid })
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 

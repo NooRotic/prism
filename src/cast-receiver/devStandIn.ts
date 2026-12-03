@@ -4,6 +4,7 @@ import type { CastLoadData, CastStream, ToTv } from '../lib/cast/messages'
 import { fromEntry } from '../lib/cast/messages'
 import type { CastEngine, PlayEngine } from '../lib/cast/tuner'
 import { loadStreamSnapshot } from '../lib/streamsApi'
+import { raidsFor } from './raids'
 import type { TvAppProps } from './TvApp'
 import { createTwitchSignIn } from './twitchSignIn'
 
@@ -39,6 +40,7 @@ export async function devProps(): Promise<TvAppProps> {
     begin()
     senderLoad?.(fromEntry(streams[0]), { v: 1, id: streams[0].id, kind: streams[0].kind, live: true, favorites: streams.slice(0, 12).map((s) => s.id), group: null })
   }, 3000)
+  const twitch = createTwitchSignIn(window.fetch.bind(window))
   // Twitch and YouTube stand in with the same pretend clock; their kind shows in the debug line.
   const pretend = (name: string): PlayEngine => ({ ...engine, report: () => ({ ...engine.report(), engine: `stand-in ${name}` }) })
   return {
@@ -51,6 +53,8 @@ export async function devProps(): Promise<TvAppProps> {
       ;(window as unknown as { prismTvSend?: (message: ToTv) => void }).prismTvSend = (message) => listener(message, 'dev')
       return () => {}
     },
-    twitch: createTwitchSignIn(window.fetch.bind(window)),
+    twitch,
+    // A real sign-in given with prismTvSend follows real raids, over a real socket.
+    raids: raidsFor(twitch),
   }
 }

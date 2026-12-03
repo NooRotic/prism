@@ -9,6 +9,7 @@ import NotOnDevice from './NotOnDevice'
 import { quietCast } from './quietCast'
 import TvApp, { type TvAppProps } from './TvApp'
 import { createTwitchSignIn } from './twitchSignIn'
+import { raidsFor } from './raids'
 
 declare global {
   interface Window {
@@ -71,6 +72,7 @@ function startOnTv(): void {
     },
     leave: () => context.stop(),
     twitch,
+    raids: raidsFor(twitch),
     onMessage: (listener) => {
       messageListeners.add(listener)
       return () => {
