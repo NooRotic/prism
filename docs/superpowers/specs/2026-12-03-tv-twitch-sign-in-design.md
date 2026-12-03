@@ -1,7 +1,8 @@
-# Casting: the TV keeps Twitch Live up to date with the computer's Twitch sign-in
+# Casting: the TV keeps Twitch Live up to date with the computer's Twitch sign-in, and follows raids
 
-Status: draft, 2026-12-03, for the owner to approve. Builds on `2026-11-29-casting-phase-2-design.md` (phase 2: Twitch and
-YouTube on the TV) and changes one of its anti-goals (see "Approaches").
+Status: draft, 2026-12-03 (raids added the same day), for the owner to approve. Builds on
+`2026-11-29-casting-phase-2-design.md` (phase 2: Twitch and YouTube on the TV) and changes one of its anti-goals (see
+"Approaches").
 
 **Whose words are whose:** lines marked **Owner** are the owner's decisions. Everything else is the writer's proposal;
 "Calls made by the writer" at the end lists them for the owner to check.
@@ -24,13 +25,19 @@ successful, pull latest etc since logged in".
 
 **Owner** (approach): "Phone hands it over" (approach 1 below). **Owner** (two accounts): "Newest wins".
 
+**Owner** (raids, added the same day): "check twitch's api if we can support raid hopping with streamers when they raid out
+to other streamers. currently any ending of stream stops there, before a stream ends, a raid message event might be fired.
+Only add if we can support raids to new streamers". It can (see "What was checked", 8): Twitch's raid event names any
+target, followed or not. So it is in, as "Following a raid".
+
 Today the computer sends the TV its live follows (`lists`, kept current by `useCastLists` while it is connected). Once the
 computer closes, nothing updates the TV: a follow who goes live never appears in Twitch Live, and one who ended stays until
 someone lands on it and sees "<name> is offline". With this design the TV keeps that list current by itself for as long as
 it runs.
 
 Success: cast from a signed-in computer, close the computer, and an hour later Twitch Live on the TV holds exactly the
-follows who are live now (within about a minute), flipping with Up / Down as before.
+follows who are live now (within about a minute), flipping with Up / Down as before; and when the channel on the TV raids
+out at the end of its stream, the TV moves to the raided channel within a few seconds instead of stopping.
 
 ## What was checked (2026-12-03)
 
@@ -57,6 +64,22 @@ follows who are live now (within about a minute), flipping with Up / Down as bef
    become one (public apps may not use the implicit grant PRISM's site uses). Its refresh tokens work once each and lapse
    after 30 days unused; its access tokens last 4 hours. Whether the Chromecast keeps any storage between launches is
    untested on the Gen 5 (a Google Cast engineer said in 2018 that receivers keep nothing, like an incognito window).
+8. **A signed-in TV can hear where the playing channel raids.** Twitch's EventSub `channel.raid` (version 1) fires "when
+   the raid starts and viewers are sent to the target channel" and names the target (`to_broadcaster_user_id`, `_login`,
+   `_name`), the raider (`from_...`) and `viewers`. Its condition `from_broadcaster_user_id` picks the channel whose
+   outgoing raids to hear, and it needs **no authorization** from anyone, so the sign-in's token needs no new scope. A web
+   page gets it over Twitch's EventSub WebSocket (`wss://eventsub.wss.twitch.tv/ws`), which takes subscriptions made with
+   a user token only (an app token fails): so it works only while the TV is signed in. The target can be any channel.
+   Limits per account (PRISM's app plus the viewer): 3 sockets, and a total subscription cost of 10, where one raid
+   subscription costs 1 (0 if the raiding streamer has signed in to PRISM). A socket that has no subscription 10 s after
+   Twitch's welcome is closed; Twitch replays nothing missed while a socket is down; a client may send nothing on the
+   socket but pongs. Twitch sends nothing for a raid it does not announce to the target channel. `POST` and `DELETE
+   /helix/eventsub/subscriptions` answer any page (preflights checked 2026-12-03: `Access-Control-Allow-Origin: *`, and
+   `POST` allows `Content-Type`). Not tested: the socket from the Gen 5 (ordinary Chrome 140).
+9. **Twitch's own player cannot follow a raid.** A raided embed tries to load the target's twitch.tv page inside its
+   frame, twitch.tv refuses (`X-Frame-Options`), and the frame is left dead (twitchdev/issues#246: reported 2020, marked
+   fixed, reported again in 2021, 2023 and June 2025). Whether PRISM's video-only embed does this on the Gen 5 is untested.
+   Either way PRISM has to make the hop itself, and survive a dead frame.
 
 ## Goals
 
@@ -65,6 +88,8 @@ follows who are live now (within about a minute), flipping with Up / Down as bef
 2. The computer's list stays the starting list (**Owner**: "init-list") and the fallback: a TV with no token, or whose
    token fails, behaves exactly as today.
 3. The token never leaves the TV except to Twitch, and is never shown, stored or logged.
+4. **Owner** (raids): a signed-in TV playing a live Twitch channel follows that channel's raid to whichever channel it
+   raids, followed or not, the way twitch.tv moves its own viewers.
 
 ## Non-goals
 
@@ -79,15 +104,20 @@ follows who are live now (within about a minute), flipping with Up / Down as bef
   ideas for later, not this design.
 - Anything about YouTube: its list still comes only from the computer.
 - Showing which account the TV uses, on the TV or in any message the TV sends.
+- Following raids on a TV that is not signed in (Twitch's event socket needs a user token, checked 8), or while the TV
+  plays anything but a live Twitch channel.
+- Asking before a raid hop, or adding a raided channel to Twitch Live.
 
 ## Anti-goals
 
-- The token reaching anything but Twitch's two hosts, or appearing in a message the TV sends, a log, the console, the debug
-  line, the screen or an address.
+- The token reaching anything but Twitch's two API hosts (`id.twitch.tv`, `api.twitch.tv`), or appearing in a message
+  the TV sends, a log, the console, the debug line, the screen, an address or the raid socket.
 - A signed-out phone that joins taking the TV's sign-in or list away.
 - A TV whose Twitch Live goes blank or breaks because Twitch is down or the token was refused.
-- The TV calling Twitch more than about once a minute, plus the hourly check.
-- Any change for a TV that never gets a token, or for a phase 1 TV.
+- The TV fetching the list more than twice a minute (about once, plus at most one early fetch), beyond the hourly check
+  and the raid subscription's two or three calls per channel that stays on.
+- Any change in what a TV that never gets a token does, or a phase 1 TV.
+- A raid moving the TV off a channel the viewer picked after the raid began, or leaving the TV with a dead Twitch player.
 
 ## Approaches
 
@@ -132,44 +162,58 @@ interface TwitchSignInMessage {
 ### The computer's side
 
 - While connected to a TV whose `caps` accept it, the page sends the signed-in viewer's token (`state.auth.token`): once
-  per session, and again whenever it changes (a new sign-in).
+  per connection (each `attach()`, a resumed session included), and again whenever the token changes (a new sign-in).
+  The TV sends `caps` twice per connection (on connecting and 1.5 s later); the page sends the token only once for both.
+- Every connection counts as newest (**Owner**: "Newest wins"): a laptop that wakes and resumes its session takes the TV's
+  Twitch Live back to its own account, as casting from it again would. Re-sending on every connection is also what lets a
+  reloaded tab, which comes back under a new sender id, still take its token back.
 - When the viewer signs out (the token goes from a value to none, including PRISM's own logout after an expired session)
-  and this session was sent a token, the page sends `token: null`.
+  and this connection was sent a token, the page sends `token: null`.
+- **The viewer's sign-out also revokes the token at Twitch** (`POST id.twitch.tv/oauth2/revoke`, as the admin sign-in
+  already does in `adminAuth.ts`). This is the only way a sign-out made in another tab, or after the computer left the
+  TV, reaches the TV: its next fetch or check gets a 401 and it drops the sign-in within a minute. **Waiting on the
+  owner** (see "Open question for the owner"); without it, such a sign-out leaves the TV refreshing until it closes, and
+  the help page says so.
 - A page that is signed out when it connects sends nothing, so it cannot take a signed-in TV's list away (phase 2's rule
   for empty lists).
-- `lists` is sent exactly as today: it is the TV's starting list.
+- `lists` is sent exactly as today: it is the TV's starting list, and its fallback (rule 6 below).
 
 ### The TV's side
 
 The TV holds at most one sign-in: the token, the sender that gave it, and what Twitch's check said (`user_id`,
 `client_id`). It lives in memory in one module and goes when the page closes.
 
-1. **A token arrives** from sender S: the TV checks it (`/oauth2/validate`). It is taken only if Twitch answers 200 and its
-   scopes include `user:read:follows`. Taken, it **replaces any sign-in the TV had** (**Owner**: newest wins), even one
-   from another account, and the TV fetches at once. Refused (401, scope missing): it is dropped, and the TV keeps what it
-   had (an older sign-in, or the computer's list). **Owner**: "if login fails, keep it".
-2. **Newest means newest sent.** If two tokens arrive close together, the later one wins even if its check answers first
-   or the earlier one's check answers later.
+1. **A token arrives** from sender S: the TV checks it (`/oauth2/validate`, sending the `Authorization` header and no
+   other: Twitch's CORS for that address allows only it). It is taken only if Twitch answers 200 and its scopes include
+   `user:read:follows`. Taken, it **replaces any sign-in the TV had** (**Owner**: newest wins), even one from another
+   account, and the TV fetches at once. Refused (401, scope missing): it is dropped, and the TV keeps what it had (an
+   older sign-in, or the computer's list). **Owner**: "if login fails, keep it".
+2. **Newest means newest sent**, as one rule: a check that succeeds is taken unless a token that arrived after it has
+   already been taken; a refused token displaces nothing; a `null` from a sender also cancels that sender's check still
+   in flight. So two tokens close together end with the later one if it is good, else the earlier one if it is good.
 3. **Fetching:** `GET /helix/streams/followed` for the checked `user_id`, with `Authorization: Bearer <token>` and
    `Client-Id` from the check (so the TV build needs no Twitch settings of its own). Up to two pages (`MAX_LIST`, 200
-   entries). Every 60 s while signed in (the rail's own pace, `LIVE_REFRESH_MS`), and also at once when a Twitch channel
-   answers `offline`, if the last fetch is more than 15 s old.
+   entries). Every 60 s while signed in (the rail's own pace), plus **one early fetch** when a Twitch channel answers
+   `offline` and the last fetch is more than 30 s old; an early fetch restarts the 60 s cycle, so the list is fetched at
+   most twice a minute. A result equal to the last one changes nothing (the guide is not rebuilt).
 4. **The result becomes Twitch Live**, mapped as the computer maps its list (`toLists` in `useCastLists.ts`): login,
    name, game, and the stream's thumbnail at 320 x 180 as the picture, checked by the same rules (`isLogin`, `nameOf`,
    `safeLogo`). Ordered as the computer orders it: the channel that went live most recently first (`sortNewestLiveFirst`'s
    rule, on `started_at`), ties in Twitch's order.
 5. **An empty answer counts.** Nobody live means an empty Twitch Live, and Up / Down fall back to the HLS / DASH list as
    phase 2 does for a list under two. (A list from a computer is still never replaced by an empty one.)
-6. **While signed in, the computer's Twitch Live is not used**: `lists.twitchLive` from any sender is ignored (the TV's
-   own is as fresh or fresher, and a different account's token replaces the sign-in within a second). `lists.youtube` is
-   taken as always.
-7. **The hourly check** repeats step 1's check for the token in use. A 401 there, or from a fetch, or the token's
-   `expires_in` running out, **drops the sign-in**: the TV keeps the list it last had and takes the computer's `lists`
-   again from then on.
-8. **Other failures** (no network, Twitch 5xx, 429): the TV keeps the list it last had and tries again at the next tick.
-   Nothing is shown on screen beyond the debug line.
+6. **While the TV's own fetch works, it is Twitch Live.** `lists.twitchLive` from a computer is still kept, with the time
+   it came, but not shown. When the TV's fetches are failing, or its sign-in has been dropped, Twitch Live shows
+   whichever of the two is newer: its own last good fetch or the computer's last list. (The computer never sends an
+   unchanged list twice in one connection, so the TV must keep the one it got.) `lists.youtube` is taken as always.
+7. **The hourly check** repeats step 1's check for the token in use. A 401 or 403 there or from a fetch, or the token's
+   `expires_in` running out, **drops the sign-in** (an `expires_in` of 0 is not read as expired). After a drop the TV
+   goes back to taking the computer's `lists` as today, starting from the newer list (rule 6).
+8. **Other failures** (no network, Twitch 5xx, 429, any other 4xx): the TV keeps the list it had and tries again at the
+   next tick. Nothing is shown on screen beyond the debug line.
 9. **`token: null`** from the sender that gave the sign-in drops it (the list stays). From any other sender it is
-   ignored. A sender that disconnects leaves the sign-in in place: that is the point.
+   ignored. A sender that disconnects leaves the sign-in in place: that is the point. (A reloaded tab gives its token
+   again on reconnecting, so it is that sender again.)
 
 ### What Up / Down use for Twitch
 
@@ -177,29 +221,73 @@ The TV holds at most one sign-in: the token, the sender that gave it, and what T
 |---|---|
 | Never got a token, or none was accepted | the computer's last list (today) |
 | Signed in, last fetch worked | the TV's own fetch, including an empty one |
-| Signed in, fetches failing | the last list it had, from either source |
-| Sign-in dropped (401, sign-out, expired) | the last list it had, until a computer sends a new one |
+| Signed in, fetches failing | the newer of its last good fetch and the computer's last list |
+| Sign-in dropped (401 / 403, sign-out, expired) | the newer of those two, then each new list a computer sends (today) |
+
+### Following a raid
+
+A raid is when a streamer, usually as their stream ends, sends their viewers to another live channel. Today the TV stays
+on the raiding channel until its embed says `offline`. With a sign-in, it goes along (checked 8). Everything here is the
+TV's; the computer sends nothing new.
+
+1. **When.** Only while the TV is signed in and plays a live Twitch channel (not a recording, a YouTube video or a stream
+   from the list). Anything else, and a TV that is not signed in, does what it does today.
+2. **Listening.** Once a live channel has been on for 5 s (so flipping through channels costs no calls; raids come at
+   the end of a stream, so the wait loses nothing), the TV subscribes to `channel.raid` with `from_broadcaster_user_id`
+   set to that channel's id: `POST /helix/eventsub/subscriptions` with the sign-in's token and `Client-Id`, over its one
+   EventSub socket. It opens the socket just before its first subscription (Twitch closes a socket with none after 10 s).
+   The channel's id comes from the TV's own Twitch Live rows (`user_id`) when it is there, else from one
+   `GET /helix/users?login=`.
+3. **One at a time.** When the TV moves to another live channel and has subscribed for it, it deletes the subscription
+   for the channel before (`DELETE /helix/eventsub/subscriptions?id=`), so it holds one (cost 1 of the account's 10).
+   Leaving live Twitch, the TV closing, or the sign-in being dropped closes the socket, which ends its subscription.
+4. **The hop.** A notification whose `from_broadcaster_user_id` is the channel playing now tunes the TV to
+   `to_broadcaster_user_login` (checked with `isLogin`; a bad one is ignored) through the same path as Up / Down: the one
+   Twitch player, `setChannel`. A notification for any other channel (the viewer moved on as the raid began) is ignored.
+   The hop is automatic: twitch.tv moves its viewers without asking.
+5. **Any channel.** The target need not be a follow, and is not added to Twitch Live. Up / Down from it start at an end of
+   Twitch Live, as they do from any channel not in the list (`step` in `surf.ts`).
+6. **Chains.** Once the raided channel has been on for 5 s, the TV listens to it in turn, so a raid from there hops again.
+7. **A dead player.** If the hop's channel change gets no answer before the tuner would call it failed (Twitch's player
+   may have killed its own frame trying to follow the raid, checked 9), the TV builds a new Twitch player for the target,
+   once. A new player takes 6.5 to 11 s to play on the Gen 5, against 2 to 3 s for a change.
+8. **The banner** shows on a hop as on any channel change, saying "Raid from <raider's name>" in place of its usual
+   state word until the new channel plays.
+9. **The socket's upkeep** follows Twitch's rules. No message (notification or keepalive) within the time the welcome
+   names means the socket is lost. `session_reconnect` means connecting to the address it gives and closing the old
+   socket after the new one's welcome (the subscription carries over). A lost socket is opened again, after a wait that
+   grows to at most a minute, and the subscription made again. A raid in a gap is missed (Twitch replays nothing), and
+   the stream then ends as today. The TV sends nothing on the socket; the browser answers Twitch's pings itself.
+10. **When it cannot** (a subscription refused, for cost or anything else; no network): no hop for that channel, tried
+    again when the TV next moves to a live channel. The debug line says so.
+11. **The computer** sees the hop in `now` as any channel change, so the cast panel follows. Nothing new is sent.
 
 ### Keeping the token safe
 
 1. Memory only, in the one module that uses it: never on `window`, in storage, cookies, an address or a query string.
-2. Sent only to `https://id.twitch.tv/oauth2/validate` and `https://api.twitch.tv/helix/...`, in headers.
+2. Sent only to `https://id.twitch.tv/oauth2/validate` and `https://api.twitch.tv/helix/...`, in headers. The raid socket
+   (`wss://eventsub.wss.twitch.tv`) never carries it: its address and messages hold only Twitch's session id, and the
+   token goes only in the headers of the Helix calls that make and delete the subscription.
 3. The TV page also runs other people's scripts in its own context: Google's receiver script (loaded first, part of the
    Cast platform), and Twitch's embed script and YouTube's IFrame API (loaded at the first tune). The module keeps its own
    reference to `fetch` taken when the page starts, before Twitch's and YouTube's scripts load, so a script that replaced
    `window.fetch` would never see the token. The remaining exposure, Twitch's and Google's own scripts, is accepted.
 4. Never in `now`, `caps` or any other TV message, the debug line, a notice, `console` or the logger, including in error
-   text (an error from a fetch is reduced to its status before it is kept).
+   text (an error from a fetch is reduced to its status before it is kept). Google's receiver framework has its own
+   logger: if, on the device, it logs incoming messages at its default level, the TV turns it off
+   (`setLoggerLevel(NONE)`), since a test in jsdom cannot see that.
 5. Cast's link between a computer and the TV is encrypted. Any device on the network can join the TV's session and send
    it messages, but cannot read what another sender sent. A device that sends its own token switches the TV's Twitch Live
    to its follows (newest wins), which `lists` already allows today.
 
 ### What the screen shows
 
-- Nothing new on the TV, except the debug line (where it already shows) saying where Twitch Live came from and how old it
-  is, such as "Twitch Live: TV, 40 s" or "Twitch Live: sent". Never the account.
-- The cast help page (`cast/index.html`) gains one line: the TV uses the computer's Twitch sign-in, if it has one, to keep
-  Twitch Live current, and forgets it when it closes.
+- Nothing new on the TV, except the banner's "Raid from <name>" on a hop and, once a token has arrived, the debug line
+  (where it already shows) saying where Twitch Live came from and how old it is ("Twitch Live: TV, 40 s", "Twitch Live:
+  sent") and whether raids are followed ("raids: on", "raids: off", "raids: failing"). Never the account. A TV that never
+  gets a token shows exactly what it shows today.
+- The cast help page (`src/cast-receiver/help/HelpPage.tsx`) gains one line: the TV uses the computer's Twitch sign-in,
+  if it has one, to keep Twitch Live current and to follow raids, and forgets it when it closes.
 - No setting to turn it off, and no new Matomo event.
 
 ## Deploy order
@@ -208,18 +296,35 @@ Either order is safe: a sender only sends the token to a TV whose `caps` say it 
 does not know. The TV first is better, so the feature works the moment the site lands. The owner's rule while the Cast app
 is unpublished applies: PR, merge, prod TV upload, no staging round.
 
+Raids are TV-only and need the sign-in, so they are built second, as their own step: in the same TV upload if both are
+ready, else the next one. The revoke on sign-out (if the owner says yes) is site-only and can land with the computer's
+side.
+
 ## Testing
 
 - **Messages:** `twitch-sign-in` parsing (token pattern, null, wrong types, missing fields); `caps.accepts` both ways (a
   phase 2 TV's `caps` without it still parses, and gets no token).
-- **The computer:** sends only to a TV that accepts it; once per session per token; again on a new token; `null` only on
-  a sign-out after a token was sent this session; nothing when signed out at connect.
+- **The computer:** sends only to a TV that accepts it; once per connection per token, even with `caps` arriving twice;
+  again on a resumed session and on a new token; `null` only on a sign-out after a token was sent on this connection;
+  nothing when signed out at connect; (if the owner says yes) a sign-out revokes the token, and a failed revoke still
+  signs out.
 - **The TV's sign-in**, with a fake `fetch` and a fake clock: a good token, then a fetch that becomes Twitch Live; a
-  refused token or a missing scope keeps the older sign-in or list; newest wins, including checks answering out of order;
-  `null` from the giving sender drops it, from another is ignored; a disconnect keeps it; a 401 on fetch or check drops it
-  and keeps the list; network errors and 5xx keep the list; an empty answer empties Twitch Live; the hourly check; the
-  early fetch after `offline` and its 15 s floor; `lists.twitchLive` ignored while signed in, `lists.youtube` taken; the
-  second page; expiry.
+  refused token or a missing scope keeps the older sign-in or list; the newest-wins rule (rule 2) with checks answering
+  out of order, a refused later token, and a `null` cancelling a check in flight; `null` from the giving sender drops it,
+  from another is ignored; a disconnect keeps it; a 401 or 403 on fetch or check drops it and keeps the list; network
+  errors, 5xx, 429 and other 4xx keep the list; an empty answer empties Twitch Live; an unchanged answer changes
+  nothing; the hourly check; the early fetch after `offline`, its 30 s floor and the restarted cycle (never more than two
+  fetches a minute); the computer's list kept but not shown while fetches work, and the newer of the two shown while they
+  fail and after a drop; `lists.youtube` taken; the second page; expiry, and `expires_in: 0`; the validate call sends no
+  header but `Authorization`.
+- **Raids**, with a fake socket, `fetch` and clock: nothing before a live channel has been on 5 s, and nothing for a
+  recording, YouTube or a list stream, or without a sign-in; the socket opened only with a subscription to make, and the
+  subscription made within the welcome's 10 s; the id taken from the rows, else looked up; the old subscription deleted
+  after the new one is made; a notification from the playing channel tunes to its target, from another channel or with
+  a bad login is ignored; a chain; the dead-player rebuild, once; keepalive timeout, `session_reconnect` and a lost
+  socket each end with one live subscription; a refused subscription means no hop and no retry until the next channel;
+  leaving live Twitch or losing the sign-in closes the socket; nothing is ever sent on the socket, and the token is in
+  neither its address nor anything it carries.
 - **Mapping and order:** rows with a bad login or name dropped, thumbnail size and host check, newest live first, ties,
   the 200 cap.
 - **No leaks:** a run through every path with a known token, asserting it appears in no `sendNow` payload, no debug line,
@@ -228,13 +333,30 @@ is unpublished applies: PR, merge, prod TV upload, no staging round.
 - **On the Gen 5, by the owner:** cast from a signed-in computer and close it; a followed channel going live appears in
   Twitch Live within about a minute and one that ends leaves it; Up / Down through the new list; a cast from a signed-out
   page behaves as today; signing out on the computer while connected keeps the last list and stops the refresh (the debug
-  line says so).
+  line says so); with chrome://inspect, Google's receiver logger prints no incoming message. Raids need a real one: put
+  on a channel that is about to end (many streamers raid as they end), close the computer, and the TV should move to the
+  raided channel within a few seconds; the debug line says whether the player had to be rebuilt, which answers whether
+  PRISM's embed dies on a raid (checked 9).
 
 ## Left to the builder
 
-File names and module split (the sign-in and fetch on the TV side, the pure mapping shared with `useCastLists` where it
-fits); how `main.tsx` hands the sender's id to the TV app with the message; timers; how a check that gets no answer at all
-is retried; the exact debug line wording; the help page's wording; test structure.
+File names and module split (the sign-in and fetch on the TV side, the raid socket apart from both). The pure mapping and
+ordering shared with `useCastLists`, and the 60 s pace, move into `src/lib/cast/`: importing `useCastLists.ts` or
+`followsStore.ts` from the TV build would pull the site's Twitch client into the TV's bundle. How `main.tsx` hands the
+sender's id to the TV app with the message, and the fake sender id the dev stand-in (`devStandIn.ts`) then needs.
+Timers; how a check that gets no answer at all is retried; how the tuner offers "build a new Twitch player for this
+channel" for the raid rebuild; the socket's wait between tries; the exact debug line, banner and help page wording; test
+structure. On building it, the phase 2 spec's anti-goal ("names and ids only") and the casting entry in `CLAUDE.md` get a
+note that this design reverses it.
+
+## Open question for the owner
+
+**Should signing out of PRISM also revoke the token at Twitch?** As drafted, only the tab that handed the token over
+can take it back, and only while it is still connected. A sign-out in another tab, or after the computer has left the
+TV, never reaches it, and the TV keeps a working token (all nine of PRISM's read-only scopes) and keeps refreshing until
+it closes. Revoking on sign-out (`POST id.twitch.tv/oauth2/revoke`, which PRISM's admin sign-in already does) makes
+every sign-out reach the TV within a minute. The cost: it changes sign-out for the whole site, and the viewer's other
+open PRISM tabs lose Twitch at their next call, as they would after signing out there. The writer's pick: yes.
 
 ## Calls made by the writer, for the owner to check
 
@@ -242,19 +364,32 @@ is retried; the exact debug line wording; the help page's wording; test structur
    stays 2.
 2. A token is 20 to 64 letters and digits.
 3. The TV checks a token when it arrives and every hour, and takes it only with `user:read:follows`.
-4. Fetch every 60 s, plus once early when a Twitch channel answers `offline` (not within 15 s of the last fetch); up to
-   200 entries.
-5. While signed in, the computer's Twitch Live is ignored, and an empty answer empties the list.
-6. A refused or expired token drops the sign-in and keeps the last list; other failures keep the list and retry.
-7. Only the sender that gave the token can take it back (`null`); a disconnect keeps it.
-8. The token lives in memory only, behind a `fetch` reference taken at start, and appears in no message, log or screen.
-9. Nothing new on the TV screen beyond the debug line; a line on the cast help page; no account shown anywhere; no
-   setting to turn it off; no new counting.
-10. The TV deploys first (either order is safe).
+4. Fetch every 60 s, plus one early fetch when a Twitch channel answers `offline` (not within 30 s of the last fetch, and
+   restarting the cycle): at most twice a minute; up to 200 entries.
+5. While the TV's fetch works, its list is Twitch Live and an empty answer empties it; while fetches fail or after a
+   drop, the newer of its own last list and the computer's last list.
+6. A refused, expired, 401 or 403 token drops the sign-in and keeps the last list; other failures keep the list and
+   retry.
+7. Only the sender that gave the token can take it back (`null`); a disconnect keeps it. The computer gives its token on
+   every connection, so a reloaded tab can still take it back, and a laptop resuming its session takes the TV back to
+   its account (newest wins).
+8. The token lives in memory only, behind a `fetch` reference taken at start, and appears in no message, log, screen or
+   socket; Google's receiver logger is turned off if it logs messages.
+9. Nothing new on the TV screen beyond the debug line (once a token arrived) and the banner's "Raid from <name>"; a line
+   on the cast help page; no account shown anywhere; no setting to turn it off; no new counting.
+10. The TV deploys first (either order is safe); raids are built second.
 11. Twitch Live keeps the computer's order: newest live first.
+12. Raid hops are automatic, with no prompt, and only on a signed-in TV playing a live Twitch channel.
+13. The TV listens to a channel once it has been on 5 s, with one subscription at a time; the socket is open only while
+    it has one.
+14. Only a raid from the channel playing now moves the TV; the raided channel is not added to Twitch Live.
+15. If a hop's channel change gets no answer, one new Twitch player for the target.
+16. A raid missed while the socket was down is missed: the stream ends as today.
 
 ## Ideas for later (not in this design)
 
+- Opening the guide could fetch early when the list is more than 30 s old, as the HLS / DASH list's `refreshIfOld` does.
+- A raid could put the raided channel into the guide for the rest of the visit.
 - The same request already carries each stream's title and viewer count: the guide could show them.
 - A signed-in TV could list a channel's past broadcasts or schedule.
 - Approach 2 (the TV's own code), after a lab run on whether the Gen 5 keeps storage between launches.
