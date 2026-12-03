@@ -312,7 +312,8 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
         setPlayer({ report: { engine: liveEngine().report().engine, step: null }, at })
         setPosition(null)
       } else if (last.state === 'playing') setTiming((t) => (t.startedInMs === null ? { ...t, startedInMs: at - t.tuneAt } : t))
-      if (last.state === 'playing' && (before.state === 'tuning' || before.state === 'failed')) {
+      // After a stall too: closing the moment the picture moved again flashed the banner and the squeeze (the owner, 2026-12-03).
+      if (last.state === 'playing' && (before.state === 'tuning' || before.state === 'failed' || before.state === 'buffering')) {
         if (timer) clearTimeout(timer)
         setFresh(last.channel)
         timer = setTimeout(() => setFresh(null), BANNER_MS)
