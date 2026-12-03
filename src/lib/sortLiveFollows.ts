@@ -1,7 +1,5 @@
-import type { EnrichedFollow } from './followsStore'
-
 /** When a channel went live, as a sortable number; 0 when the time is missing or unreadable. */
-function wentLiveAt(follow: EnrichedFollow): number {
+function wentLiveAt(follow: { startedAt?: string | null }): number {
   const time = follow.startedAt ? Date.parse(follow.startedAt) : NaN
   return Number.isNaN(time) ? 0 : time
 }
@@ -16,6 +14,6 @@ function wentLiveAt(follow: EnrichedFollow): number {
  * between those moments. Ties, and channels with no usable start time (sorted
  * last), keep the order they arrived in.
  */
-export function sortNewestLiveFirst(follows: EnrichedFollow[]): EnrichedFollow[] {
+export function sortNewestLiveFirst<T extends { startedAt?: string | null }>(follows: T[]): T[] {
   return [...follows].sort((a, b) => wentLiveAt(b) - wentLiveAt(a))
 }
