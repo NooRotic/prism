@@ -193,6 +193,24 @@ describe('the banner', () => {
     plays(5000)
     expect(banner()).toBeNull()
   })
+
+  it('stays 4 s after a stall ends, so the picture squeezes once and grows back once', async () => {
+    // The owner, 2026-12-03: closing the moment the picture moved again flashed the banner and the squeeze.
+    await playing()
+    plays(5000)
+    expect(banner()).toBeNull()
+    wait(1500)
+    expect(banner()).toHaveTextContent('Buffering…')
+    expect(document.documentElement.dataset.picture).toBe('banner')
+    plays(500)
+    expect(banner()).not.toHaveTextContent('Buffering…')
+    plays(3000)
+    expect(banner()).toHaveTextContent('News One')
+    expect(document.documentElement.dataset.picture).toBe('banner')
+    plays(1000)
+    expect(banner()).toBeNull()
+    expect(document.documentElement.dataset.picture).toBe('full')
+  })
 })
 
 describe('flipping with the guide closed', () => {
