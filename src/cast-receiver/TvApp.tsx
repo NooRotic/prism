@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { PrismMark } from '../components/brand/PrismMark'
 import { entryId } from '../lib/cast/entries'
-import { channelId, isEmbed, type CastChannel, type FailReason, type NowMessage, type RemoteKey, type ToTv, type TvState, type TvUi } from '../lib/cast/messages'
+import { channelId, isEmbed, type CastChannel, type FailReason, type NowMessage, type RemoteKey, type ToTv, type TvState, type TvUi, type TwitchListEntry, type YoutubeListEntry } from '../lib/cast/messages'
 import { BACK_AGAIN_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEvent, type RemoteState } from '../lib/cast/remote'
-import { guideGroups, guideKeyFor, NO_LISTS, surfFor, type PushedLists } from '../lib/cast/surf'
+import { guideGroups, guideKeyFor, surfFor, type PushedLists } from '../lib/cast/surf'
 import { createTuner, engineFor, type EngineReport, type EngineSample, type Engines } from '../lib/cast/tuner'
 import TvBanner from './TvBanner'
 import TvClock from './TvClock'
@@ -12,7 +12,8 @@ import TvPlayerBar from './TvPlayerBar'
 import TvShareCard from './TvShareCard'
 import { idleAction } from './idle'
 import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
-import { debugLine, qualityLabel, stopText } from './tvText'
+import { debugLine, qualityLabel, signInLine, stopText } from './tvText'
+import { twitchLiveFrom, type SignInView, type TwitchSignIn } from './twitchSignIn'
 import { useChannelList } from './useChannelList'
 import { useQrStyle } from './useQrStyle'
 
@@ -38,8 +39,22 @@ export interface TvAppProps {
   engines: Engines
   sendNow(message: NowMessage): void
   leave(): void
-  onMessage(listener: (message: ToTv) => void): () => void
+  /** A message from a computer, with the Cast sender it came from (a sign-in belongs to that sender). */
+  onMessage(listener: (message: ToTv, senderId: string) => void): () => void
+  /** The TV's Twitch sign-in; without one, the TV is never signed in (Twitch Live is the computer's list, as before). */
+  twitch?: TwitchSignIn
 }
+
+const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, own: null, failing: false, ids: new Map() }
+const NEVER_SIGNED_IN: TwitchSignIn = {
+  give: () => {},
+  wentOffline: () => {},
+  helix: async () => ({ status: 0, body: null }),
+  view: () => NEVER_SIGNED_IN_VIEW,
+  subscribe: () => () => {},
+  dispose: () => {},
+}
+const NO_YOUTUBE: YoutubeListEntry[] = []
 
 /** A panel in its squeeze-back box, or where its own styles put it when the picture is full. */
 function Slot({ rect, children }: { rect: Rect | undefined; children: ReactNode }) {
@@ -76,13 +91,19 @@ function failureText(channel: CastChannel, state: TvState, reason: FailReason | 
 }
 
 /** PRISM on the TV: the picture is one of three players; everything PRISM draws, and the remote, is here. */
-export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps) {
+export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEVER_SIGNED_IN }: TvAppProps) {
   const [tuner] = useState(() => createTuner(engines, () => performance.now()))
   const view = useSyncExternalStore(tuner.subscribe, tuner.view)
   const { list, refreshIfOld } = useChannelList()
   const [favorites, setFavorites] = useState<string[]>([])
   const [group, setGroup] = useState<string | null>(null)
-  const [pushed, setPushed] = useState<PushedLists>(NO_LISTS)
+  const signIn = useSyncExternalStore(twitch.subscribe, twitch.view)
+  /** The computer's last Twitch Live, with when it came: shown unless the TV's own fetch works (or is newer). */
+  const [sentTwitch, setSentTwitch] = useState<{ entries: TwitchListEntry[]; at: number } | null>(null)
+  const [youtubeList, setYoutubeList] = useState<YoutubeListEntry[]>(NO_YOUTUBE)
+  // The same list keeps its identity from fetch to fetch, so an unchanged answer rebuilds nothing.
+  const twitchLive = twitchLiveFrom(signIn, sentTwitch)
+  const pushed = useMemo<PushedLists>(() => ({ twitchLive, youtube: youtubeList }), [twitchLive, youtubeList])
   const [hand, setHand] = useState(REMOTE_START)
   const [notice, setNotice] = useState<string | null>(null)
   /** The channel whose picture has just started: its name stays a moment. */
@@ -194,11 +215,16 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
 
   useLayoutEffect(
     () =>
-      onMessage((message) => {
+      onMessage((message, senderId) => {
         quietSince.current = performance.now()
         const at = performance.now()
         if (message.type === 'context') setFavorites(message.favorites)
-        else if (message.type === 'lists') setPushed((before) => ({ twitchLive: message.twitchLive ?? before.twitchLive, youtube: message.youtube ?? before.youtube }))
+        else if (message.type === 'twitch-sign-in') twitch.give(message.token, senderId)
+        else if (message.type === 'lists') {
+          const { twitchLive: sentLive, youtube } = message
+          if (sentLive) setSentTwitch({ entries: sentLive, at: Date.now() })
+          if (youtube) setYoutubeList(youtube)
+        }
         else if (message.type === 'watch') {
           tuner.tune(message.channel)
           handle({ type: 'taken' }, at)
@@ -215,7 +241,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
           }
         }
       }),
-    [onMessage, tuner, handle],
+    [onMessage, tuner, handle, twitch],
   )
 
   useLayoutEffect(() => {
@@ -236,6 +262,15 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
   // The player is asked only while a debug line or the player bar is on screen: nothing is drawn again for words nobody sees.
   const debugShown = useRef(false)
   const barShown = useRef(false)
+  /** The wall clock for the age of the TV's own Twitch Live: moved once a second while a token has come and the line shows. */
+  const [wallNow, setWallNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!signIn.given) return
+    const id = setInterval(() => {
+      if (debugShown.current) setWallNow(Date.now())
+    }, 1_000)
+    return () => clearInterval(id)
+  }, [signIn.given])
   // What is open over the picture, for PRISM's mirror: the newest, the one last told, and the way to tell it again.
   const uiNow = useRef<TvUi | null>(null)
   const toldUi = useRef<TvUi | null>(null)
@@ -316,6 +351,8 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
         setPlayer({ report: { engine: liveEngine().report().engine, step: null }, at })
         setPosition(null)
       } else if (last.state === 'playing') setTiming((t) => (t.startedInMs === null ? { ...t, startedInMs: at - t.tuneAt } : t))
+      // A Twitch channel that has ended: a signed-in TV fetches who is live early, so the guide is current.
+      if (last.channel?.kind === 'twitch' && last.state === 'failed' && last.reason === 'offline' && before.state !== 'failed') twitch.wentOffline()
       // A picture that was on and stopped for good opens the guide on the channel after it (a tune that never started does not).
       if (last.channel && last.channel === before.channel && WAS_ON.has(before.state) && (last.state === 'failed' || last.state === 'ended')) {
         handleNow.current({ type: 'stopped', groupKey: guideKeyFor(last.channel, surfNow.current), stoppedId: entryId(last.channel) }, at)
@@ -331,7 +368,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
       off()
       if (timer) clearTimeout(timer)
     }
-  }, [tuner, sendNow, liveEngine])
+  }, [tuner, sendNow, liveEngine, twitch])
 
   const { channel, state, reason } = view
   /** HLS / DASH only: the share card and the list's own row (flag, group) are the streams'. */
@@ -354,7 +391,9 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
   const liveOf = (shown: CastChannel) => (shown.kind === 'twitch' ? true : shown.kind === 'twitch-vod' ? false : shown.live)
   const playingId = channel ? entryId(channel) : null
   const surfAt = playingId === null ? -1 : context.surf.findIndex((s) => s.id === playingId)
-  const debug = channel
+  const twitchSource = signIn.own !== null && twitchLive === signIn.own.entries ? 'tv' : 'sent'
+  const signInText = signInLine(signIn, twitchSource, wallNow, null)
+  const playerLine = channel
     ? debugLine({
         state,
         sinceTuneMs: player.at - timing.tuneAt,
@@ -365,6 +404,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage }: TvAppProps
         place: surfAt === -1 ? null : { at: surfAt + 1, of: context.surf.length },
       }) || null
     : null
+  const debug = channel ? [playerLine, signInText].filter((part): part is string => Boolean(part)).join(' · ') || null : null
   // The bar reads the player itself as it opens; the ticks after (setPosition) draw it again as the picture moves.
   const barSample = bar ? liveEngine().sample() : null
   const barLength = bar ? liveEngine().report().duration : undefined

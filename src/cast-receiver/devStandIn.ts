@@ -5,6 +5,7 @@ import { fromEntry } from '../lib/cast/messages'
 import type { CastEngine, PlayEngine } from '../lib/cast/tuner'
 import { loadStreamSnapshot } from '../lib/streamsApi'
 import type { TvAppProps } from './TvApp'
+import { createTwitchSignIn } from './twitchSignIn'
 
 export async function devProps(): Promise<TvAppProps> {
   const result = await loadStreamSnapshot()
@@ -44,10 +45,12 @@ export async function devProps(): Promise<TvAppProps> {
     engines: { stream: engine, twitch: pretend('twitch'), youtube: pretend('youtube') },
     sendNow: (message) => console.info('now', message),
     leave: () => console.info('leave'),
-    // In the dev tools: window.prismTvSend({ v: 1, type: 'watch', channel: { kind: 'twitch', login: 'vio', name: 'vio', logo: null } })
+    // In the dev tools: window.prismTvSend({ v: 1, type: 'watch', channel: { kind: 'twitch', login: 'vio', name: 'vio', logo: null } }).
+    // Every message comes from one pretend computer, 'dev' (a sign-in belongs to the sender that gave it).
     onMessage: (listener) => {
-      ;(window as unknown as { prismTvSend?: (message: ToTv) => void }).prismTvSend = listener
+      ;(window as unknown as { prismTvSend?: (message: ToTv) => void }).prismTvSend = (message) => listener(message, 'dev')
       return () => {}
     },
+    twitch: createTwitchSignIn(window.fetch.bind(window)),
   }
 }

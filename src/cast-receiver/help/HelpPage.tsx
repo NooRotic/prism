@@ -34,6 +34,10 @@ export default function HelpPage() {
         </nav>
         <p className="help-cast">To watch on your TV, open HLS / DASH in Chrome and press the Cast button</p>
         <p className="help-small">When you cast PRISM, your TV opens its own page by itself, with a guide and the remote.</p>
+        <p className="help-small">
+          If your computer is signed in to Twitch, the TV uses that sign-in to keep Twitch Live current and to follow raids, and forgets it when it
+          closes. Signing out of PRISM in another tab, or after the computer has left the TV, does not reach it.
+        </p>
       </TvRing>
     </main>
   )

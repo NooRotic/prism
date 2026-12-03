@@ -1,13 +1,14 @@
 import './tv.css'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { CAST_NAMESPACE, parseToTv, TV_KINDS, type CapsMessage, type NowMessage, type ToTv } from '../lib/cast/messages'
+import { CAST_NAMESPACE, parseToTv, TV_ACCEPTS, TV_KINDS, type CapsMessage, type NowMessage, type ToTv } from '../lib/cast/messages'
 import { createCastEngine } from './castEngine'
 import { createTwitchEngine } from './twitchEngine'
 import { createYoutubeEngine } from './youtubeEngine'
 import NotOnDevice from './NotOnDevice'
 import { quietCast } from './quietCast'
 import TvApp, { type TvAppProps } from './TvApp'
+import { createTwitchSignIn } from './twitchSignIn'
 
 declare global {
   interface Window {
@@ -37,13 +38,16 @@ function notOnDevice(): void {
 const pictureBox = (): HTMLElement => document.querySelector<HTMLElement>('.tv-picture') ?? document.body
 
 function startOnTv(): void {
+  // The page's own fetch, taken before Twitch's and YouTube's scripts load (at the first tune): a script that replaced
+  // window.fetch later never sees the Twitch token.
+  const twitch = createTwitchSignIn(window.fetch.bind(window))
   const { framework } = cast
   const context = framework.CastReceiverContext.getInstance()
   let last: NowMessage | null = null
   let ready = false
-  const messageListeners = new Set<(message: ToTv) => void>()
+  const messageListeners = new Set<(message: ToTv, senderId: string) => void>()
   /** What this TV plays, told to every computer before what is on: a computer that never hears it is talking to a phase 1 TV. */
-  const caps: CapsMessage = { v: 1, type: 'caps', tv: 2, kinds: TV_KINDS }
+  const caps: CapsMessage = { v: 1, type: 'caps', tv: 2, kinds: TV_KINDS, accepts: [...TV_ACCEPTS] }
 
   const tell = (senderId?: string, withCaps = false) => {
     if (!ready || last === null) return
@@ -66,6 +70,7 @@ function startOnTv(): void {
       tell()
     },
     leave: () => context.stop(),
+    twitch,
     onMessage: (listener) => {
       messageListeners.add(listener)
       return () => {
@@ -85,7 +90,7 @@ function startOnTv(): void {
   })
   context.addCustomMessageListener(CAST_NAMESPACE, (event) => {
     const message = parseToTv(event.data)
-    if (message) for (const listener of [...messageListeners]) listener(message)
+    if (message) for (const listener of [...messageListeners]) listener(message, event.senderId)
   })
 
   const options = new framework.CastReceiverOptions()

@@ -6,7 +6,8 @@ import type { CastChannel, CastLoadData, CastStream, FailReason, NowMessage, ToT
 import type { CastEngine, EngineReport, EngineSample, PlayEngine } from '../../lib/cast/tuner'
 import { loadStreamSnapshot, refreshStreamSnapshot, type StreamEntry, type StreamSnapshot } from '../../lib/streamsApi'
 import { fetchTvSettings } from '../../lib/tvSettingsApi'
-import TvApp from '../TvApp'
+import TvApp, { type TvAppProps } from '../TvApp'
+import type { SignInView, TwitchSignIn } from '../twitchSignIn'
 
 vi.mock('../../lib/streamsApi', async (original) => ({ ...(await original<object>()), loadStreamSnapshot: vi.fn(), refreshStreamSnapshot: vi.fn() }))
 vi.mock('../../lib/tvSettingsApi', () => ({ fetchTvSettings: vi.fn() }))
@@ -24,7 +25,7 @@ let report: EngineReport
 let reportCalls: number
 let loads: CastStream[]
 let senderLoad: (stream: CastStream, data: CastLoadData | null) => void
-let sendMessage: (message: ToTv) => void
+let sendMessage: (message: ToTv, senderId: string) => void
 let engineError: (reason: FailReason | null) => void
 let sent: NowMessage[]
 const leave = vi.fn()
@@ -77,7 +78,32 @@ function embedFake(name: string) {
 }
 let twitch: ReturnType<typeof embedFake>
 let youtube: ReturnType<typeof embedFake>
-const send = (message: ToTv) => act(() => sendMessage(message))
+const send = (message: ToTv, from = 'computer') => act(() => sendMessage(message, from))
+
+/** The TV's Twitch sign-in, standing in: what it shows is set by hand. */
+function fakeSignIn(start: Partial<SignInView> = {}) {
+  let view: SignInView = { given: false, signedIn: false, own: null, failing: false, ids: new Map(), ...start }
+  const listeners = new Set<() => void>()
+  const signIn = {
+    give: vi.fn(),
+    wentOffline: vi.fn(),
+    helix: vi.fn(async () => ({ status: 0, body: null })),
+    view: () => view,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    dispose: vi.fn(),
+  } satisfies TwitchSignIn
+  const set = (change: Partial<SignInView>) =>
+    act(() => {
+      view = { ...view, ...change }
+      listeners.forEach((listener) => listener())
+    })
+  return { signIn, set }
+}
 
 /** A key with its own time, as the device stamps it. */
 function key(name: string, type: 'keydown' | 'keyup' = 'keydown') {
@@ -102,7 +128,7 @@ function plays(ms: number) {
   }
 }
 
-async function open(list: StreamSnapshot | null = LIST) {
+async function open(list: StreamSnapshot | null = LIST, more: Partial<TvAppProps> = {}) {
   vi.mocked(loadStreamSnapshot).mockResolvedValue(list ? { kind: 'ready', snapshot: list } : { kind: 'unavailable' })
   vi.mocked(refreshStreamSnapshot).mockResolvedValue({ kind: 'unavailable' })
   twitch = embedFake('twitch')
@@ -116,6 +142,7 @@ async function open(list: StreamSnapshot | null = LIST) {
         sendMessage = l
         return () => {}
       }}
+      {...more}
     />,
   )
   await act(async () => {})
@@ -227,7 +254,7 @@ describe('flipping with the guide closed', () => {
 
   it('moves through the favorites of the latest star on the computer', async () => {
     await playing()
-    act(() => sendMessage({ v: 1, type: 'context', favorites: ['news', 'sports'] }))
+    act(() => sendMessage({ v: 1, type: 'context', favorites: ['news', 'sports'] }, 'computer'))
     press('ArrowDown')
     expect(banner()).toHaveTextContent('Sports Live')
   })
@@ -327,7 +354,7 @@ describe('the guide', () => {
     press('ArrowLeft') // the last group: Fun
     press('ArrowDown')
     expect(highlighted()).toHaveTextContent('Retro Films')
-    act(() => sendMessage({ v: 1, type: 'context', favorites: [] })) // Favorites goes: one group fewer
+    act(() => sendMessage({ v: 1, type: 'context', favorites: [] }, 'computer')) // Favorites goes: one group fewer
     expect(highlighted()).toHaveTextContent('Retro Films')
     press('Enter')
     expect(loads.map((s) => s.id)).toEqual(['films'])
@@ -981,6 +1008,68 @@ describe('Twitch and YouTube on the TV', () => {
       act(() => engineError(null))
       expect(guide()).toBeNull()
       expect(banner()).toHaveTextContent('Retro Films')
+    })
+  })
+
+  describe('with the computer’s Twitch sign-in', () => {
+    const TOKEN = 'abcdefghij0123456789abcdefghij'
+    const OWN = [TW('own_new'), TW('own_old')]
+
+    it('hands the token to the TV’s sign-in, with the computer it came from', async () => {
+      const { signIn } = fakeSignIn()
+      await open(LIST, { twitch: signIn })
+      send({ v: 1, type: 'twitch-sign-in', token: TOKEN }, 'laptop')
+      expect(signIn.give).toHaveBeenCalledWith(TOKEN, 'laptop')
+      send({ v: 1, type: 'twitch-sign-in', token: null }, 'phone')
+      expect(signIn.give).toHaveBeenLastCalledWith(null, 'phone')
+    })
+
+    it('shows the TV’s own Twitch Live while its fetch works, whatever the computer sends', async () => {
+      const { signIn } = fakeSignIn({ given: true, signedIn: true, own: { entries: OWN, at: Date.now() } })
+      await open(LIST, { twitch: signIn })
+      wait(1000)
+      send(LISTS)
+      send(watch(TWITCH('own_new')))
+      press('Enter')
+      expect(guide()).toHaveTextContent('own_old')
+      expect(guide()).not.toHaveTextContent('audrareins')
+    })
+
+    it('shows the computer’s newer list while the TV’s fetch fails, and the TV’s again when it is newer', async () => {
+      const { signIn, set } = fakeSignIn({ given: true, signedIn: true, failing: true, own: { entries: OWN, at: Date.now() } })
+      await open(LIST, { twitch: signIn })
+      wait(1000)
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      press('Enter')
+      expect(guide()).toHaveTextContent('audrareins')
+      wait(1000)
+      set({ signedIn: false, failing: false, own: { entries: OWN, at: Date.now() } })
+      expect(guide()).toHaveTextContent('own_old')
+    })
+
+    it('asks for an early fetch when a Twitch channel answers offline, and only then', async () => {
+      const { signIn } = fakeSignIn({ given: true, signedIn: true })
+      await open(LIST, { twitch: signIn })
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      twitch.fail(null)
+      expect(signIn.wentOffline).not.toHaveBeenCalled()
+      send(watch(TWITCH('vio')))
+      twitch.fail('offline')
+      expect(signIn.wentOffline).toHaveBeenCalledTimes(1)
+    })
+
+    it('says in the debug line where Twitch Live came from, only once a token was given', async () => {
+      const { signIn, set } = fakeSignIn()
+      await open(LIST, { twitch: signIn })
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      wait(250)
+      expect(banner()).not.toHaveTextContent('Twitch Live:')
+      set({ given: true, signedIn: true, own: { entries: OWN, at: Date.now() } })
+      wait(250)
+      expect(banner()).toHaveTextContent(/Twitch Live: TV, \d+ s/)
     })
   })
 })

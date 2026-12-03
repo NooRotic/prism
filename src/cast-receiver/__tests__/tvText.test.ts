@@ -1,4 +1,4 @@
-import { clockParts, debugLine, type DebugInput, qualityLabel, stopText } from '../tvText'
+import { clockParts, debugLine, type DebugInput, qualityLabel, signInLine, stopText } from '../tvText'
 
 const base: DebugInput = { state: 'tuning', sinceTuneMs: 1420, startedInMs: null, report: { engine: 'shaka', step: 'PLAYER_LOADING' }, kind: 'hls', live: true, place: { at: 12, of: 58 } }
 const PLAYING = { engine: 'shaka', step: 'PLAYING', width: 1920, height: 1080, bitrate: 6.2e6, bandwidth: 4.1e7, buffered: 8.4, behindLive: 4.1, dropped: 0 }
@@ -107,5 +107,23 @@ describe('the words for a stopped picture', () => {
 
   it('says nothing while a picture is on or starting', () => {
     for (const state of ['playing', 'tuning', 'paused', 'buffering', 'idle'] as const) expect(stopText('Vio', state, null)).toBeNull()
+  })
+})
+
+describe('the sign-in line', () => {
+  const view = { given: true, signedIn: true, own: { entries: [], at: 100_000 }, failing: false, ids: new Map<string, string>() }
+
+  it('says nothing on a TV that never got a token', () => {
+    expect(signInLine({ ...view, given: false }, 'sent', 140_000, null)).toBeNull()
+  })
+
+  it('says where Twitch Live came from, and how old the TV\u2019s own is', () => {
+    expect(signInLine(view, 'tv', 140_400, null)).toBe('Twitch Live: TV, 40 s')
+    expect(signInLine(view, 'sent', 140_400, null)).toBe('Twitch Live: sent')
+  })
+
+  it('says whether raids are followed', () => {
+    expect(signInLine(view, 'tv', 100_000, 'on')).toBe('Twitch Live: TV, 0 s · raids: on')
+    expect(signInLine(view, 'sent', 100_000, 'failing')).toBe('Twitch Live: sent · raids: failing')
   })
 })
