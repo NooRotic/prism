@@ -30,3 +30,16 @@ it('has PRISM’s mark, and a compact form for beside the guide', () => {
   render(<TvBanner name="News One" entry={null} group={null} state="playing" live debug={null} compact />)
   expect(screen.getByTestId('tv-now').querySelector('svg[data-prism-icon]')).not.toBeNull()
 })
+
+it('says its note in place of the state, beside the guide too', () => {
+  render(<TvBanner name="Vio" entry={null} group="Twitch" state="failed" live debug={null} note="Vio is offline" compact />)
+  expect(screen.getByTestId('tv-now').querySelector('.tv-state')).toHaveTextContent('Vio is offline')
+})
+
+it('puts a note before the state word, and drops the rainbow', () => {
+  render(<TvBanner name="Cleo" entry={null} group="Twitch" state="tuning" live debug={null} note="Raid from Vio" />)
+  const state = banner().querySelector('.tv-state')
+  expect(state).toHaveTextContent('Raid from Vio')
+  expect(state).not.toHaveTextContent('Tuning…')
+  expect(banner().querySelector('.tv-state-rainbow')).toBeNull()
+})

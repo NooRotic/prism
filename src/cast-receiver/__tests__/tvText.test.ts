@@ -1,4 +1,4 @@
-import { clockParts, debugLine, type DebugInput, qualityLabel } from '../tvText'
+import { clockParts, debugLine, type DebugInput, qualityLabel, stopText } from '../tvText'
 
 const base: DebugInput = { state: 'tuning', sinceTuneMs: 1420, startedInMs: null, report: { engine: 'shaka', step: 'PLAYER_LOADING' }, kind: 'hls', live: true, place: { at: 12, of: 58 } }
 const PLAYING = { engine: 'shaka', step: 'PLAYING', width: 1920, height: 1080, bitrate: 6.2e6, bandwidth: 4.1e7, buffered: 8.4, behindLive: 4.1, dropped: 0 }
@@ -93,5 +93,19 @@ describe('qualityLabel', () => {
     expect(qualityLabel({ engine: 'shaka', step: null, height: 720 })).toBe('720p')
     expect(qualityLabel({ engine: 'twitch', step: null, height: 1080, fps: 30 })).toBe('1080p')
     expect(qualityLabel({ engine: 'shaka', step: null })).toBeNull()
+  })
+})
+
+describe('the words for a stopped picture', () => {
+  it('says why, without a hint', () => {
+    expect(stopText('Vio', 'failed', 'offline')).toBe('Vio is offline')
+    expect(stopText('Vio', 'ended', null)).toBe('Vio has finished')
+    expect(stopText('Vio', 'failed', 'not-embeddable')).toBe("Vio can't be played on a TV")
+    expect(stopText('Vio', 'failed', null)).toBe('Vio is not available right now')
+    expect(stopText('Vio', 'failed', 'blocked')).toBe('Vio is not available right now')
+  })
+
+  it('says nothing while a picture is on or starting', () => {
+    for (const state of ['playing', 'tuning', 'paused', 'buffering', 'idle'] as const) expect(stopText('Vio', state, null)).toBeNull()
   })
 })

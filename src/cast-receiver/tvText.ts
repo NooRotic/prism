@@ -1,4 +1,4 @@
-import type { ChannelKind, TvState } from '../lib/cast/messages'
+import type { ChannelKind, FailReason, TvState } from '../lib/cast/messages'
 import type { EngineReport } from '../lib/cast/tuner'
 
 /** What the debug line is made from. It has no address in it, so the line cannot show one. */
@@ -108,3 +108,12 @@ export function qualityLabel(report: EngineReport): string | null {
 
 /** A position or a length: m:ss under an hour, h:mm:ss from one (shared with PRISM's cast panel). */
 export { clockTime } from '../lib/cast/chapters'
+
+/** Why a picture is not on, in a few words, with no hint about the keys; null while one is on or starting. */
+export function stopText(name: string, state: TvState, reason: FailReason | null): string | null {
+  if (state === 'ended') return `${name} has finished`
+  if (state !== 'failed') return null
+  if (reason === 'offline') return `${name} is offline`
+  if (reason === 'not-embeddable') return `${name} can't be played on a TV`
+  return `${name} is not available right now`
+}
