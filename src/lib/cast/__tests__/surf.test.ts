@@ -1,5 +1,6 @@
 import type { StreamEntry, StreamSnapshot } from '../../streamsApi'
-import { guideGroups, NO_LISTS, step, surfFor, surfList } from '../surf'
+import { fromEntry } from '../messages'
+import { guideGroups, guideKeyFor, NO_LISTS, step, surfFor, surfList } from '../surf'
 
 const entry = (id: string, groups: number[]): StreamEntry => ({ id, name: id.toUpperCase(), groups, country: null, logo: null, kind: 'hls', pinned: false, state: 'working', url: `https://h.test/${id}.m3u8` })
 const A = entry('a', [0])
@@ -100,5 +101,21 @@ describe('surfing within the playing kind', () => {
   it('orders the guide Favorites, Twitch Live, YouTube, All, then the list\'s groups, leaving empty ones out', () => {
     expect(guideGroups(LIST, ['a'], { twitchLive: [tw('vio')], youtube: [] }).map((g) => g.key)).toEqual(['favorites', 'twitch-live', 'all', 'group:News', 'group:Sports'])
     expect(guideGroups(LIST, [], PUSHED).map((g) => g.label)).toEqual(['Twitch Live', 'YouTube', 'All', 'News', 'Sports'])
+  })
+})
+
+describe('guideKeyFor', () => {
+  const twitch = { kind: 'twitch' as const, login: 'vio', name: 'Vio', logo: null }
+
+  it('is Twitch Live for a Twitch channel, even when Up and Down fell back to the streams', () => {
+    expect(guideKeyFor(twitch, surfFor(twitch, LIST, [], null, NO_LISTS))).toBe('twitch-live')
+    expect(guideKeyFor({ kind: 'twitch-vod', login: 'vio', videoId: '1234567', name: 'Vio', at: 0 }, surfFor(null, LIST, [], null, NO_LISTS))).toBe('twitch-live')
+  })
+
+  it('is YouTube for a video, and the guide’s key of the stream’s own list for the rest', () => {
+    expect(guideKeyFor({ kind: 'youtube', videoId: 'abcdefghijk', name: 'V', logo: null, live: false, at: 0 }, surfFor(null, LIST, [], null, NO_LISTS))).toBe('youtube')
+    const stream = fromEntry(A)
+    expect(guideKeyFor(stream, { key: 'group', name: 'News', entries: [] })).toBe('group:News')
+    expect(guideKeyFor(stream, { key: 'all', name: 'All', entries: [] })).toBe('all')
   })
 })
