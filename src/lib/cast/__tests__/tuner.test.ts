@@ -1,5 +1,5 @@
 import type { CastChannel, CastStream, FailReason } from '../messages'
-import { createTuner, EMBED_FAIL_AFTER_MS, FAIL_AFTER_MS, type CastEngine, type EngineSample, type PlayEngine } from '../tuner'
+import { createTuner, EMBED_BUFFERING_AFTER_MS, EMBED_FAIL_AFTER_MS, FAIL_AFTER_MS, type CastEngine, type EngineSample, type PlayEngine } from '../tuner'
 
 const stream = (id: string): CastStream => ({ id, name: id.toUpperCase(), url: `https://h.test/${id}.m3u8`, kind: 'hls', live: true, logo: null })
 
@@ -310,6 +310,34 @@ describe('one tuner over three players', () => {
     expect(t.youtube.control).toHaveBeenCalledWith('seek', 90)
     expect(t.youtube.control).toHaveBeenCalledWith('pause', undefined)
     expect(t.twitch.control).not.toHaveBeenCalled()
+  })
+
+  it('never calls a playing Twitch picture buffering: its clock moves in steps of about 1 s', () => {
+    // Measured 2026-12-03 on a live channel, read every 250 ms: getCurrentTime() stood still for 1000 to 1259 ms between
+    // steps of about 1 s, 27 times in 55 s. Each one put the banner up for a tick (the picture squeezed and grew back).
+    const t = three()
+    t.tuner.tune(TWITCH('chess'))
+    let time = 100
+    const seen = new Set<string>()
+    for (let ms = 250; ms <= 30_000; ms += 250) {
+      if (ms % 1250 === 0) time += 1
+      t.twitch.set({ time, paused: false, ended: false, stopped: false })
+      const { state } = t.tick(ms)
+      if (state !== 'tuning' || seen.size > 0) seen.add(state)
+    }
+    expect([...seen]).toEqual(['playing'])
+  })
+
+  it('still says buffering when an embed\'s clock really stops, after 3 s instead of 1', () => {
+    expect(EMBED_BUFFERING_AFTER_MS).toBe(3_000)
+    const t = three()
+    t.tuner.tune(YT('aqz-KE-bpKQ'))
+    t.youtube.set({ time: 10, paused: false, ended: false, stopped: false })
+    t.tick(250)
+    t.youtube.set({ time: 10.25, paused: false, ended: false, stopped: false })
+    expect(t.tick(500).state).toBe('playing')
+    expect(t.tick(3_499).state).toBe('playing')
+    expect(t.tick(3_500).state).toBe('buffering')
   })
 
   it('plays once the embed\'s clock moves', () => {

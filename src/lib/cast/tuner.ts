@@ -82,6 +82,12 @@ export const FAIL_AFTER_MS = 20_000
 /** Twitch and YouTube: a new Twitch player took up to 11 s on the Gen 5, and an ad may come first. */
 export const EMBED_FAIL_AFTER_MS = 60_000
 const BUFFERING_AFTER_MS = 1_000
+/**
+ * Twitch's clock moves in steps of about 1 s (read every 250 ms, it stood still 1000 to 1259 ms between them, 2026-12-03),
+ * so 1 s still means nothing there: it put the banner up, and squeezed the picture, for a tick every few seconds. YouTube's
+ * goes the same way, as both are embeds that get squeezed.
+ */
+export const EMBED_BUFFERING_AFTER_MS = 3_000
 const MOVED_S = 0.05
 /** A step forward this much longer than the time that passed is a jump (to the live edge, or after a sliding window), not play. */
 const JUMP_S = 1
@@ -125,6 +131,7 @@ export function createTuner(engines: Engines, now: () => number): Tuner {
   }
 
   const failAfter = () => (live === 'stream' ? FAIL_AFTER_MS : EMBED_FAIL_AFTER_MS)
+  const bufferingAfter = () => (live === 'stream' ? BUFFERING_AFTER_MS : EMBED_BUFFERING_AFTER_MS)
 
   /** Whether the picture's clock went on as it does when playing. Keeps what it saw for the next look. */
   function playedOn(sample: EngineSample | null, at: number): boolean {
@@ -185,7 +192,7 @@ export function createTuner(engines: Engines, now: () => number): Tuner {
       const still = at - lastMoveAt
       if (still >= failAfter()) setState('failed')
       else if (!started) setState('tuning')
-      else setState(still >= BUFFERING_AFTER_MS ? 'buffering' : 'playing')
+      else setState(still >= bufferingAfter() ? 'buffering' : 'playing')
     },
     view: () => current,
     subscribe(listener) {
