@@ -86,7 +86,7 @@ describe('TwitchPlayerPage in fill mode', () => {
   })
 })
 
-const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {} } satisfies CastApi
+const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {}, signIn: () => {} } satisfies CastApi
 
 it('says above the dock, while casting, what the TV plays', () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
