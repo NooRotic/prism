@@ -5,6 +5,11 @@ sign-out answer and "When the picture stops" were added the same day, before app
 `2026-11-29-casting-phase-2-design.md` (phase 2: Twitch and YouTube on the TV) and changes one of its anti-goals (see
 "Approaches").
 
+**Built 2026-12-03** on branch `claude/tv-twitch-signin-design-ac003d`, from `docs/superpowers/plans/2026-12-03-tv-twitch-sign-in.md`
+(12 tasks, all three pieces). Not yet pushed, merged or uploaded to the TV; the plan ends with the Gen 5 checklist for the
+owner. The builder's own calls: the hop's new player comes after 15 s (`HOP_REBUILD_MS`), and the 5 s wait before
+listening (`FOLLOW_AFTER_MS`) runs from the tune, whatever the picture does in it.
+
 **Whose words are whose:** lines marked **Owner** are the owner's decisions. Everything else is the writer's proposal;
 "Calls made by the writer" at the end lists them for the owner to check.
 
