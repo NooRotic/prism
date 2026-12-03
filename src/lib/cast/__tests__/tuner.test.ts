@@ -266,6 +266,16 @@ describe('one tuner over three players', () => {
     expect(t.twitch.load).toHaveBeenCalledTimes(2)
   })
 
+  it('starts a channel on a new player when asked: the old one is stopped first, once', () => {
+    const t = three()
+    t.tuner.tune(TWITCH('audrareins'))
+    t.tuner.tune(TWITCH('denims'), { fresh: true })
+    expect(t.twitch.stop).toHaveBeenCalledTimes(1)
+    expect(t.twitch.stop.mock.invocationCallOrder[0]).toBeLessThan(t.twitch.load.mock.invocationCallOrder[1])
+    expect(t.twitch.load).toHaveBeenLastCalledWith(TWITCH('denims'))
+    expect(t.tuner.view()).toEqual({ channel: TWITCH('denims'), state: 'tuning', reason: null })
+  })
+
   it('never shows the start screen for a stop it made itself (Cast says STOPPED on a hand-over)', () => {
     const t = three()
     t.tuner.tune(stream('news'))
