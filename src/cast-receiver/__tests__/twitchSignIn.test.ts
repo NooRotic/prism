@@ -1,0 +1,358 @@
+import { CHECK_EVERY_MS, createTwitchSignIn, twitchLiveFrom, type FetchFn, type SignInView, type TwitchSignIn } from '../twitchSignIn'
+
+const T1 = 'a1'.repeat(15)
+const T2 = 'b2'.repeat(15)
+const VALIDATE = 'https://id.twitch.tv/oauth2/validate'
+const FOLLOWED = 'https://api.twitch.tv/helix/streams/followed'
+
+interface Answer {
+  status: number
+  body?: unknown
+}
+type Queued = Answer | Error | Promise<Answer>
+
+const good = (user = 'U1', more: Record<string, unknown> = {}): Answer => ({
+  status: 200,
+  body: { client_id: 'CID', login: 'viewer', user_id: user, scopes: ['user:read:follows', 'user:read:email'], expires_in: 0, ...more },
+})
+const stream = (login: string, startedAt = '2026-12-03T10:00:00Z') => ({
+  user_id: `id_${login}`,
+  user_login: login,
+  user_name: login.toUpperCase(),
+  game_name: 'Just Chatting',
+  thumbnail_url: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-{width}x{height}.jpg`,
+  started_at: startedAt,
+})
+const live = (logins: string[], cursor?: string): Answer => ({ status: 200, body: { data: logins.map((login) => stream(login)), pagination: cursor ? { cursor } : {} } })
+
+/** A held answer, given later with `give`. */
+function held() {
+  let give: (answer: Answer) => void = () => {}
+  const promise = new Promise<Answer>((resolve) => {
+    give = resolve
+  })
+  return { promise, give }
+}
+
+let calls: { url: string; init: RequestInit; at: number }[]
+let validates: Queued[]
+let followed: Queued[]
+let others: Queued[]
+let fetchFn: FetchFn & ReturnType<typeof vi.fn>
+let signIn: TwitchSignIn
+
+const flush = () => vi.advanceTimersByTimeAsync(0)
+const followedCalls = () => calls.filter((call) => call.url.startsWith(FOLLOWED))
+const headersOf = (call: { init: RequestInit }) => call.init.headers as Record<string, string>
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-03T12:00:00Z'))
+  calls = []
+  validates = []
+  followed = []
+  others = []
+  fetchFn = vi.fn(async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, init, at: Date.now() })
+    const queue = url.startsWith(VALIDATE) ? validates : url.startsWith(FOLLOWED) ? followed : others
+    const next = queue.shift() ?? (url.startsWith(VALIDATE) ? good() : url.startsWith(FOLLOWED) ? live([]) : { status: 204 })
+    if (next instanceof Error) throw next
+    const answer = await next
+    return {
+      status: answer.status,
+      json: async () => {
+        if (answer.body === undefined) throw new SyntaxError('no body')
+        return answer.body
+      },
+    }
+  }) as FetchFn & ReturnType<typeof vi.fn>
+  signIn = createTwitchSignIn(fetchFn)
+})
+
+afterEach(() => {
+  signIn.dispose()
+  vi.useRealTimers()
+})
+
+describe('a token that arrives', () => {
+  it('is checked with its Authorization header alone, then who is live is fetched for that account', async () => {
+    followed.push(live(['vio']))
+    signIn.give(T1, 's1')
+    await flush()
+    expect(calls[0].url).toBe(VALIDATE)
+    expect(headersOf(calls[0])).toEqual({ Authorization: `OAuth ${T1}` })
+    expect(calls[1].url).toBe(`${FOLLOWED}?user_id=U1&first=100`)
+    expect(headersOf(calls[1])).toEqual({ Authorization: `Bearer ${T1}`, 'Client-Id': 'CID' })
+    const view = signIn.view()
+    expect(view).toMatchObject({ given: true, signedIn: true, failing: false })
+    expect(view.own?.entries).toEqual([{ login: 'vio', name: 'VIO', game: 'Just Chatting', logo: 'https://static-cdn.jtvnw.net/previews-ttv/live_user_vio-320x180.jpg' }])
+    expect(view.ids.get('vio')).toBe('id_vio')
+  })
+
+  it('refused, leaves the sign-in the TV had, and its list', async () => {
+    followed.push(live(['vio']))
+    signIn.give(T1, 's1')
+    await flush()
+    validates.push({ status: 401, body: { status: 401 } })
+    signIn.give(T2, 's2')
+    await flush()
+    expect(signIn.view()).toMatchObject({ signedIn: true })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(headersOf(followedCalls().at(-1)!).Authorization).toBe(`Bearer ${T1}`)
+  })
+
+  it('without the follows scope, is refused', async () => {
+    validates.push(good('U1', { scopes: ['chat:read'] }))
+    signIn.give(T1, 's1')
+    await flush()
+    expect(signIn.view()).toMatchObject({ given: true, signedIn: false })
+    expect(followedCalls()).toHaveLength(0)
+  })
+
+  it('whose check gets no answer it can read, is not taken', async () => {
+    validates.push({ status: 500 })
+    signIn.give(T1, 's1')
+    await flush()
+    validates.push(new Error('offline'))
+    signIn.give(T2, 's1')
+    await flush()
+    expect(signIn.view().signedIn).toBe(false)
+  })
+})
+
+describe('newest wins', () => {
+  it('a later token wins even when the earlier one’s check answers last', async () => {
+    const a = held()
+    const b = held()
+    validates.push(a.promise, b.promise)
+    signIn.give(T1, 's1')
+    signIn.give(T2, 's2')
+    b.give(good('U2'))
+    await flush()
+    a.give(good('U1'))
+    await flush()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(followedCalls().every((call) => call.url.includes('user_id=U2'))).toBe(true)
+    expect(headersOf(followedCalls().at(-1)!).Authorization).toBe(`Bearer ${T2}`)
+  })
+
+  it('a later token that is refused leaves the earlier good one', async () => {
+    const a = held()
+    const b = held()
+    validates.push(a.promise, b.promise)
+    signIn.give(T1, 's1')
+    signIn.give(T2, 's2')
+    b.give({ status: 401 })
+    a.give(good('U1'))
+    await flush()
+    expect(signIn.view().signedIn).toBe(true)
+    expect(headersOf(followedCalls().at(-1)!).Authorization).toBe(`Bearer ${T1}`)
+  })
+
+  it('a null from a sender cancels its own check in flight', async () => {
+    const a = held()
+    validates.push(a.promise)
+    signIn.give(T1, 's1')
+    signIn.give(null, 's1')
+    a.give(good())
+    await flush()
+    expect(signIn.view().signedIn).toBe(false)
+  })
+
+  it('a null from another sender changes nothing; from the giver, it drops the sign-in and keeps the list', async () => {
+    followed.push(live(['vio']))
+    signIn.give(T1, 's1')
+    await flush()
+    signIn.give(null, 's2')
+    expect(signIn.view().signedIn).toBe(true)
+    signIn.give(null, 's1')
+    expect(signIn.view()).toMatchObject({ signedIn: false })
+    expect(signIn.view().own?.entries.map((e) => e.login)).toEqual(['vio'])
+    const before = followedCalls().length
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(followedCalls()).toHaveLength(before)
+  })
+})
+
+describe('fetching', () => {
+  it('fetches every 60 s', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(followedCalls()).toHaveLength(3)
+  })
+
+  it('fetches early on offline only when the last fetch is over 30 s old, and starts the minute again', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(20_000)
+    signIn.wentOffline()
+    await flush()
+    expect(followedCalls()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(20_000)
+    signIn.wentOffline()
+    await flush()
+    expect(followedCalls()).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(followedCalls()).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(followedCalls()).toHaveLength(3)
+  })
+
+  it('never fetches more than twice a minute, however often channels go offline', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    for (let t = 0; t < 300_000; t += 5_000) {
+      signIn.wentOffline()
+      await vi.advanceTimersByTimeAsync(5_000)
+    }
+    const stamps = followedCalls().map((call) => call.at)
+    expect(stamps.length).toBeGreaterThan(5)
+    for (const start of stamps) expect(stamps.filter((t) => t >= start && t < start + 60_000).length).toBeLessThanOrEqual(2)
+  })
+
+  it('takes an empty answer as nobody live', async () => {
+    followed.push(live(['vio']), live([]))
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(signIn.view().own?.entries).toEqual([])
+  })
+
+  it('keeps the same list when the answer is the same: only its time moves', async () => {
+    followed.push(live(['vio']), live(['vio']))
+    signIn.give(T1, 's1')
+    await flush()
+    const first = signIn.view().own!
+    await vi.advanceTimersByTimeAsync(60_000)
+    const second = signIn.view().own!
+    expect(second.entries).toBe(first.entries)
+    expect(second.at).toBe(first.at + 60_000)
+  })
+
+  it('reads a second page when there is one, and never a third', async () => {
+    followed.push(live(['vio'], 'page2'), live(['cleo'], 'page3'))
+    signIn.give(T1, 's1')
+    await flush()
+    expect(followedCalls().map((call) => call.url)).toEqual([`${FOLLOWED}?user_id=U1&first=100`, `${FOLLOWED}?user_id=U1&first=100&after=page2`])
+    expect(signIn.view().own?.entries.map((e) => e.login)).toEqual(['vio', 'cleo'])
+  })
+})
+
+describe('when it goes wrong', () => {
+  it.each([401, 403])('a %i on a fetch drops the sign-in and keeps the list', async (status) => {
+    followed.push(live(['vio']), { status })
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(signIn.view()).toMatchObject({ signedIn: false })
+    expect(signIn.view().own?.entries.map((e) => e.login)).toEqual(['vio'])
+  })
+
+  it.each([{ status: 500 }, { status: 429 }, { status: 400 }, new Error('no network')])('%o keeps the sign-in and the list, and tries again at the next minute', async (failure) => {
+    followed.push(live(['vio']), failure as Queued, live(['cleo']))
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(signIn.view()).toMatchObject({ signedIn: true, failing: true })
+    expect(signIn.view().own?.entries.map((e) => e.login)).toEqual(['vio'])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(signIn.view()).toMatchObject({ signedIn: true, failing: false })
+    expect(signIn.view().own?.entries.map((e) => e.login)).toEqual(['cleo'])
+  })
+
+  it('checks the token every hour, and a 401 there drops it', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    validates.push({ status: 401 })
+    await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS)
+    expect(calls.filter((call) => call.url === VALIDATE)).toHaveLength(2)
+    expect(signIn.view().signedIn).toBe(false)
+  })
+
+  it('an hourly check that cannot be read keeps it', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    validates.push({ status: 503 })
+    await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS)
+    expect(signIn.view().signedIn).toBe(true)
+  })
+
+  it('drops a token when it runs out, and never one that says 0', async () => {
+    validates.push(good('U1', { expires_in: 3600 }))
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(3_600_000 + 60_000)
+    expect(signIn.view().signedIn).toBe(false)
+
+    signIn.dispose()
+    signIn = createTwitchSignIn(fetchFn)
+    signIn.give(T2, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(2 * 3_600_000)
+    expect(signIn.view().signedIn).toBe(true)
+  })
+})
+
+describe('helix', () => {
+  it('is signed for, with a JSON body on POST', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    others.push({ status: 202, body: { data: [{ id: 'sub1' }] } })
+    const answer = await signIn.helix('/eventsub/subscriptions', { method: 'POST', body: { type: 'channel.raid' } })
+    expect(answer).toEqual({ status: 202, body: { data: [{ id: 'sub1' }] } })
+    const call = calls.at(-1)!
+    expect(call.url).toBe('https://api.twitch.tv/helix/eventsub/subscriptions')
+    expect(call.init.method).toBe('POST')
+    expect(headersOf(call)).toEqual({ Authorization: `Bearer ${T1}`, 'Client-Id': 'CID', 'Content-Type': 'application/json' })
+    expect(call.init.body).toBe('{"type":"channel.raid"}')
+  })
+
+  it('answers nothing when signed out, and a 401 drops the sign-in', async () => {
+    expect(await signIn.helix('/users?login=vio')).toEqual({ status: 0, body: null })
+    signIn.give(T1, 's1')
+    await flush()
+    others.push({ status: 204 }, { status: 401 })
+    expect(await signIn.helix('/eventsub/subscriptions?id=x', { method: 'DELETE' })).toEqual({ status: 204, body: null })
+    await signIn.helix('/users?login=vio')
+    expect(signIn.view().signedIn).toBe(false)
+  })
+})
+
+describe('twitchLiveFrom', () => {
+  const A = [{ login: 'vio', name: 'vio', game: null, logo: null }]
+  const B = [{ login: 'cleo', name: 'cleo', game: null, logo: null }]
+  const view = (more: Partial<SignInView>): SignInView => ({ given: true, signedIn: false, own: null, failing: false, ids: new Map(), ...more })
+
+  it('is the computer’s list on a TV that never took a token', () => {
+    expect(twitchLiveFrom(view({ given: false }), { entries: B, at: 1 })).toBe(B)
+    expect(twitchLiveFrom(view({ given: false }), null)).toEqual([])
+  })
+
+  it('is the TV’s own while its fetch works, even an empty one, whatever the computer sent since', () => {
+    expect(twitchLiveFrom(view({ signedIn: true, own: { entries: A, at: 1 } }), { entries: B, at: 2 })).toBe(A)
+    const none: never[] = []
+    expect(twitchLiveFrom(view({ signedIn: true, own: { entries: none, at: 1 } }), { entries: B, at: 2 })).toBe(none)
+  })
+
+  it('is the newer of the two while fetches fail, and after a drop', () => {
+    expect(twitchLiveFrom(view({ signedIn: true, failing: true, own: { entries: A, at: 1 } }), { entries: B, at: 2 })).toBe(B)
+    expect(twitchLiveFrom(view({ signedIn: true, failing: true, own: { entries: A, at: 3 } }), { entries: B, at: 2 })).toBe(A)
+    expect(twitchLiveFrom(view({ own: { entries: A, at: 1 } }), { entries: B, at: 2 })).toBe(B)
+    expect(twitchLiveFrom(view({ own: { entries: A, at: 3 } }), { entries: B, at: 2 })).toBe(A)
+    expect(twitchLiveFrom(view({ own: { entries: A, at: 3 } }), null)).toBe(A)
+  })
+})
+
+it('never lets the token out: not in what it shows, nor on the console', async () => {
+  const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => {}))
+  followed.push(live(['vio']), { status: 500 }, new Error('down'), { status: 401 })
+  signIn.give(T1, 's1')
+  await flush()
+  await vi.advanceTimersByTimeAsync(180_000)
+  const shown = JSON.stringify({ ...signIn.view(), ids: [...signIn.view().ids] })
+  expect(shown).not.toContain(T1)
+  for (const spy of spies) for (const args of spy.mock.calls) expect(JSON.stringify(args)).not.toContain(T1)
+  spies.forEach((spy) => spy.mockRestore())
+})
+
