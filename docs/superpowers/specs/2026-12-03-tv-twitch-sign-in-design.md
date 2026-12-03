@@ -1,7 +1,7 @@
 # Casting: the TV keeps Twitch Live up to date with the computer's Twitch sign-in, and follows raids
 
-Status: draft, 2026-12-03 (raids, the owner's sign-out answer and "When the picture stops" added the same day), for the
-owner to approve. Builds on
+Status: **approved by the owner, 2026-12-03** ("Approve it"), with the writer's calls below as written. Raids, the owner's
+sign-out answer and "When the picture stops" were added the same day, before approval. Builds on
 `2026-11-29-casting-phase-2-design.md` (phase 2: Twitch and YouTube on the TV) and changes one of its anti-goals (see
 "Approaches").
 
