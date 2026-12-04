@@ -627,7 +627,7 @@ export function createRaidWatch(deps: {
 ## Gen 5 checklist (for the owner, after the TV upload)
 
 1. Cast from a signed-in computer, then close it. A followed channel that goes live appears in Twitch Live within about a minute, and one that ends leaves it.
-2. A cast from a signed-out page behaves as before. Signing out on the computer while connected keeps the last list and stops the refresh: the debug line goes from `Twitch Live: TV` to `Twitch Live: sent`.
+2. A cast from a signed-out page behaves as before. Signing out on the computer while connected keeps the last list and stops the refresh: the debug line goes on saying `Twitch Live: TV, N s`, with N growing past a minute (no new fetch), and `raids: off`. The TV's own last list is newer than anything the computer sent, so it is the one kept.
 3. On `chrome://inspect`, Google's receiver logger prints no incoming message. If it does, the TV needs `setLoggerLevel(NONE)`: tell Claude.
-4. A channel that ends with a raid: the TV moves to the raided channel within a few seconds. The debug line says `raid: new player` if the old player had died.
+4. A channel that ends with a raid: the TV moves to the raided channel within a few seconds. The debug line says `raid: new player` if the old player had died. Pressing Up or Down just before the raid comes wins: the TV goes where you pressed.
 5. A channel that ends without a raid, signed in or not: the guide opens with "<streamer> is offline". The computer's PRISM tab is still signed in afterwards.

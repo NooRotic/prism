@@ -10,6 +10,18 @@ sign-out answer and "When the picture stops" were added the same day, before app
 owner. The builder's own calls: the hop's new player comes after 15 s (`HOP_REBUILD_MS`), and the 5 s wait before
 listening (`FOLLOW_AFTER_MS`) runs from the tune, whatever the picture does in it.
 
+A whole-branch review then found one blocker and eleven smaller defects, all fixed on the branch:
+- The stop guide's 15 s count starts at the stop. Before, a stop the tuner found in its own tick closed the guide before it drew.
+- Every Twitch call the TV makes gives up after 15 s (`CALL_TIMEOUT_MS`), so a hung fetch no longer stops the minute's cycle.
+- A first token check that cannot be read is tried again after 5 s, then 15 s, then every minute (`RECHECK_MS`, rule 8).
+- A Twitch or YouTube player that stopped moving with no word from it is rebuilt on the next pick of its kind, raid or not.
+- A raid that comes while the viewer's flip is waiting is not followed.
+- A hop is done once it plays. Before that, an `offline` also earns the hop its one new player, since it may be the raider's own.
+- Another account's token restarts the raid watch at once.
+- A subscription made across a `session_reconnect` is kept.
+
+Two of these are the builder's calls: the 15 s limit and the retry steps.
+
 **Whose words are whose:** lines marked **Owner** are the owner's decisions. Everything else is the writer's proposal;
 "Calls made by the writer" at the end lists them for the owner to check.
 

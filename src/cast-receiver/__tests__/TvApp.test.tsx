@@ -1377,8 +1377,20 @@ describe('Twitch and YouTube on the TV', () => {
 
       expect(liveAnswers).toBeGreaterThanOrEqual(2)
       expect(JSON.stringify(sent)).not.toContain(TOKEN)
-      for (const spy of consoles) for (const call of spy.mock.calls) expect(call.map(String).join(' ')).not.toContain(TOKEN)
-      expect(document.body.textContent).not.toContain(TOKEN)
+      // Every argument as it could be read: an object's fields and an error's message too, not "[object Object]".
+      const shown = (arg: unknown): string => {
+        if (arg instanceof Error) return `${arg.message} ${arg.stack ?? ''}`
+        if (typeof arg === 'string') return arg
+        try {
+          return JSON.stringify(arg) ?? String(arg)
+        } catch {
+          return String(arg)
+        }
+      }
+      for (const spy of consoles) for (const call of spy.mock.calls) expect(call.map(shown).join(' ')).not.toContain(TOKEN)
+      // The markup, so an attribute (a title, a data- field, a frame's address) counts as much as the text.
+      expect(document.body.innerHTML).not.toContain(TOKEN)
+      expect(document.title).not.toContain(TOKEN)
       for (const socket of sockets) expect(socket.url).not.toContain(TOKEN)
       for (const [url, init] of fetchFn.mock.calls) {
         expect(url).not.toContain(TOKEN)
