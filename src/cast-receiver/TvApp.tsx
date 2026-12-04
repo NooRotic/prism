@@ -62,7 +62,7 @@ interface Hop {
   rebuilt: boolean
 }
 
-const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, own: null, failing: false, ids: new Map() }
+const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map() }
 const NEVER_SIGNED_IN: TwitchSignIn = {
   give: () => {},
   wentOffline: () => {},

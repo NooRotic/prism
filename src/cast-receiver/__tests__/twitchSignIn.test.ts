@@ -109,14 +109,62 @@ describe('a token that arrives', () => {
     expect(followedCalls()).toHaveLength(0)
   })
 
-  it('whose check gets no answer it can read, is not taken', async () => {
+  const validateCount = () => calls.filter((call) => call.url === VALIDATE).length
+
+  it('whose check gets no answer it can read, is checked again after 5 s, 15 s, then every minute, and taken once good', async () => {
+    validates.push({ status: 500 }, new Error('offline'), { status: 429 }, { status: 503 })
+    signIn.give(T1, 's1')
+    await flush()
+    expect(validateCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(validateCount()).toBe(2)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(validateCount()).toBe(3)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(validateCount()).toBe(4)
+    expect(signIn.view().signedIn).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(validateCount()).toBe(5)
+    expect(signIn.view()).toMatchObject({ signedIn: true, user: 'U1' })
+  })
+
+  it('stops checking again once its sender sends null, or a later token is taken', async () => {
     validates.push({ status: 500 })
     signIn.give(T1, 's1')
     await flush()
-    validates.push(new Error('offline'))
-    signIn.give(T2, 's1')
+    signIn.give(null, 's1')
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(validateCount()).toBe(1)
+
+    validates.push({ status: 500 })
+    signIn.give(T1, 's1')
     await flush()
+    signIn.give(T2, 's2')
+    await flush()
+    const before = validateCount()
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(validateCount()).toBe(before)
+    expect(headersOf(followedCalls().at(-1)!).Authorization).toBe(`Bearer ${T2}`)
+  })
+
+  it('a check that never answers is given up after 15 s, and made again', async () => {
+    validates.push(new Promise<Answer>(() => {}))
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(14_999)
     expect(signIn.view().signedIn).toBe(false)
+    await vi.advanceTimersByTimeAsync(1 + 5_000)
+    expect(signIn.view().signedIn).toBe(true)
+  })
+
+  it('aborts a call it gives up on', async () => {
+    validates.push(new Promise<Answer>(() => {}))
+    signIn.give(T1, 's1')
+    await flush()
+    const signal = calls[0].init.signal as AbortSignal
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(signal.aborted).toBe(true)
   })
 })
 
@@ -230,6 +278,46 @@ describe('fetching', () => {
     expect(second.at).toBe(first.at + 60_000)
   })
 
+  it('a fetch that never answers is given up after 15 s as failing, and the minute goes on', async () => {
+    followed.push(live(['vio']), new Promise<Answer>(() => {}), live(['cleo']))
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(signIn.view().failing).toBe(false)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(signIn.view()).toMatchObject({ signedIn: true, failing: true })
+    expect(signIn.view().own?.entries.map((e) => e.login)).toEqual(['vio'])
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(signIn.view()).toMatchObject({ signedIn: true, failing: false })
+    expect(signIn.view().own?.entries.map((e) => e.login)).toEqual(['cleo'])
+  })
+
+  it('a new token for the same account within 30 s of the last fetch waits for the minute', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(10_000)
+    signIn.give(T2, 's2')
+    await flush()
+    expect(followedCalls()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(49_999)
+    expect(followedCalls()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(followedCalls()).toHaveLength(2)
+    expect(headersOf(followedCalls().at(-1)!).Authorization).toBe(`Bearer ${T2}`)
+  })
+
+  it('a new token for another account fetches its list at once', async () => {
+    validates.push(good('U1'), good('U2'))
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(10_000)
+    signIn.give(T2, 's2')
+    await flush()
+    expect(followedCalls()).toHaveLength(2)
+    expect(followedCalls()[1].url).toContain('user_id=U2')
+    expect(signIn.view().user).toBe('U2')
+  })
+
   it('reads a second page when there is one, and never a third', async () => {
     followed.push(live(['vio'], 'page2'), live(['cleo'], 'page3'))
     signIn.give(T1, 's1')
@@ -322,11 +410,13 @@ describe('helix', () => {
 describe('twitchLiveFrom', () => {
   const A = [{ login: 'vio', name: 'vio', game: null, logo: null }]
   const B = [{ login: 'cleo', name: 'cleo', game: null, logo: null }]
-  const view = (more: Partial<SignInView>): SignInView => ({ given: true, signedIn: false, own: null, failing: false, ids: new Map(), ...more })
+  const view = (more: Partial<SignInView>): SignInView => ({ given: true, signedIn: false, user: null, own: null, failing: false, ids: new Map(), ...more })
 
   it('is the computer’s list on a TV that never took a token', () => {
     expect(twitchLiveFrom(view({ given: false }), { entries: B, at: 1 })).toBe(B)
     expect(twitchLiveFrom(view({ given: false }), null)).toEqual([])
+    // The same empty list every time: a new one each render would rebuild the guide each render.
+    expect(twitchLiveFrom(view({ given: false }), null)).toBe(twitchLiveFrom(view({ given: false }), null))
   })
 
   it('is the TV’s own while its fetch works, even an empty one, whatever the computer sent since', () => {

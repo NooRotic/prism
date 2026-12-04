@@ -83,7 +83,7 @@ const send = (message: ToTv, from = 'computer') => act(() => sendMessage(message
 
 /** The TV's Twitch sign-in, standing in: what it shows is set by hand. */
 function fakeSignIn(start: Partial<SignInView> = {}) {
-  let view: SignInView = { given: false, signedIn: false, own: null, failing: false, ids: new Map(), ...start }
+  let view: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map(), ...start }
   const listeners = new Set<() => void>()
   const signIn = {
     give: vi.fn(),
