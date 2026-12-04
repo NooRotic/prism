@@ -1121,7 +1121,7 @@ describe('Twitch and YouTube on the TV', () => {
     }
 
     async function signedIn() {
-      const fake = fakeSignIn({ given: true, signedIn: true })
+      const fake = fakeSignIn({ given: true, signedIn: true, user: 'u1' })
       const raids = fakeRaids()
       await open(LIST, { twitch: fake.signIn, raids: raids.factory })
       return { ...fake, raids }
@@ -1225,6 +1225,69 @@ describe('Twitch and YouTube on the TV', () => {
       twitch.fail(null)
       expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
       expect(screen.getByRole('alert')).toHaveTextContent('CohhCarnage is not available right now')
+    })
+
+    it('a hop that says offline before it plays gets a new player once: the raider’s own late offline may have answered it', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      twitch.fail('offline')
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      twitch.fail('offline')
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('alert')).toHaveTextContent('CohhCarnage is offline')
+    })
+
+    it('a hop that has played is done: a later failure opens the stop guide and builds no new player', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      embedPlays(twitch, 0)
+      twitch.fail(null)
+      expect(twitch.engine.stop).not.toHaveBeenCalled()
+      expect(guide()).toBeInTheDocument()
+      expect(now()).toHaveTextContent('CohhCarnage is not available right now')
+      expect(now()).not.toHaveTextContent('raid: new player')
+    })
+
+    it('a raid while a flip the viewer pressed is waiting is not followed: the flip is tuned', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      press('ArrowDown')
+      wait(200)
+      raids.raid(RAID)
+      wait(1_000)
+      expect(twitch.engine.load).not.toHaveBeenCalledWith(COHH)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(expect.objectContaining({ login: 'denims' }))
+    })
+
+    it('says who raided beside the guide too, while the hop starts', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      press('Enter')
+      expect(guide()).toBeInTheDocument()
+      expect(now()).toHaveTextContent('Raid from AudraReins')
+    })
+
+    it('another account’s token follows the same channel again at once, as that account', async () => {
+      const { raids, set } = await signedIn()
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS)
+      expect(raids.follow).toHaveBeenLastCalledWith('audrareins')
+      raids.follow.mockClear()
+      set({ failing: true })
+      expect(raids.follow).not.toHaveBeenCalled()
+      set({ user: 'u2' })
+      expect(raids.follow.mock.calls).toEqual([[null], ['audrareins']])
     })
 
     it('a hop that plays needs no new player', async () => {

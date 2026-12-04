@@ -110,6 +110,11 @@ export function createRaidWatch({ helix, idOf, open, onRaid }: RaidWatchDeps): R
   /** The socket a reconnect opened: it takes over at its welcome. */
   let next: SocketLike | null = null
   let session: string | null = null
+  /**
+   * Which run of sockets this is: it changes only when they all close (lost, refused, unfollowed), never on a reconnect, whose
+   * socket keeps the subscriptions made on the one before. An answer from an older run is for a subscription that is gone.
+   */
+  let run = 0
   let keepaliveMs = KEEPALIVE_DEFAULT_S * 1000 + KEEPALIVE_SLACK_MS
   let keepaliveTimer: ReturnType<typeof setTimeout> | null = null
   let retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -156,6 +161,7 @@ export function createRaidWatch({ helix, idOf, open, onRaid }: RaidWatchDeps): R
     next = null
     session = null
     subscription = null
+    run += 1
     if (keepaliveTimer) clearTimeout(keepaliveTimer)
     if (retryTimer) clearTimeout(retryTimer)
     keepaliveTimer = null
@@ -238,7 +244,7 @@ export function createRaidWatch({ helix, idOf, open, onRaid }: RaidWatchDeps): R
     session = id
     keepaliveMs = seconds * 1000 + KEEPALIVE_SLACK_MS
     armKeepalive()
-    if (!carries) void subscribe()
+    if (!carries) void subscribeRaid()
   }
 
   function reconnect(payload: unknown): void {
@@ -274,8 +280,9 @@ export function createRaidWatch({ helix, idOf, open, onRaid }: RaidWatchDeps): R
   const remove = (id: string) => void helix(`${SUBSCRIPTIONS}?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
 
   /** A subscription for the wanted channel on this socket; the one before is deleted once it is made (one at a time). */
-  async function subscribe(): Promise<void> {
+  async function subscribeRaid(): Promise<void> {
     const mine = seq
+    const mineRun = run
     const at = session
     const channel = wanted?.id ?? null
     if (channel === null || at === null || refused || subscription?.channel === channel) return
@@ -283,12 +290,14 @@ export function createRaidWatch({ helix, idOf, open, onRaid }: RaidWatchDeps): R
       method: 'POST',
       body: { type: 'channel.raid', version: '1', condition: { from_broadcaster_user_id: channel }, transport: { method: 'websocket', session_id: at } },
     })
-    if (disposed || session !== at) return // that socket is gone, and its subscriptions with it
+    if (disposed || mineRun !== run) return // those sockets are gone, and their subscriptions with them
     const made = answer.status === 202 ? firstId(answer.body) : null
     if (mine !== seq) {
       if (made !== null) remove(made) // made for a channel the TV has left while it was on its way
       return
     }
+    // Sent for the session a reconnect has just replaced: Twitch may have refused it for that alone, so the new one is asked.
+    if (made === null && session !== at) return void subscribeRaid()
     if (made === null) return refuse()
     const before = subscription
     subscription = { id: made, channel }
@@ -310,7 +319,7 @@ export function createRaidWatch({ helix, idOf, open, onRaid }: RaidWatchDeps): R
 
   /** Subscribe now on a socket that has said welcome; else open one, whose welcome subscribes. */
   function start(): void {
-    if (session !== null) return void subscribe()
+    if (session !== null) return void subscribeRaid()
     if (active !== null || retryTimer !== null) return
     connect(EVENTSUB_URL, false)
   }

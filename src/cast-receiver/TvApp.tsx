@@ -55,11 +55,13 @@ export interface TvAppProps {
   raids?: (onRaid: (raid: Raid) => void) => RaidWatch
 }
 
-/** The channel a raid moved the TV to, who raided, and whether it has had its one new player. */
+/** The channel a raid moved the TV to, who raided, whether it has had its one new player, and whether it has played. */
 interface Hop {
   channel: CastChannel
   fromName: string
   rebuilt: boolean
+  /** Once on, the hop is done: a later failure is the channel's own, and gets the stop guide like any other. */
+  played: boolean
 }
 
 const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map() }
@@ -227,20 +229,23 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
     hopNow.current = next
     setHop(next)
   }, [])
-  /** The hop's channel again on a new Twitch player: once, and only while it is still the channel on. */
+  /** The hop's channel again on a new Twitch player: once, only before it has played, and only while it is still the channel on. */
   const rebuild = useCallback(() => {
     const current = hopNow.current
-    if (!current || current.rebuilt || tuner.view().channel !== current.channel) return
+    if (!current || current.rebuilt || current.played || tuner.view().channel !== current.channel) return
     keepHop({ ...current, rebuilt: true })
+    // The same channel, so the tuner's listener sees no change of channel: the start is counted from the new player here.
+    setTiming({ tuneAt: performance.now(), startedInMs: null })
     tuner.tune(current.channel, { fresh: true })
   }, [tuner, keepHop])
   const onRaid = useCallback(
     (raid: Raid) => {
       const playing = tuner.view().channel
-      // A raid from a channel the viewer has left (it began as they flipped) is not theirs to follow.
-      if (playing?.kind !== 'twitch' || playing.login !== raid.fromLogin) return
+      // A raid from a channel the viewer has left (it began as they flipped) is not theirs to follow, nor is one that comes
+      // while a flip they pressed is still waiting to tune: theirs wins, as it does over a stop.
+      if (playing?.kind !== 'twitch' || playing.login !== raid.fromLogin || handNow.current.pending) return
       const target: CastChannel = { kind: 'twitch', login: raid.toLogin, name: raid.toName, logo: null }
-      keepHop({ channel: target, fromName: raid.fromName, rebuilt: false })
+      keepHop({ channel: target, fromName: raid.fromName, rebuilt: false, played: false })
       tuner.tune(target)
       handle({ type: 'hopped' }, performance.now())
     },
@@ -263,18 +268,37 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
   }, [makeRaids])
   // Listened to once a live Twitch channel has been on 5 s while signed in; anything else stops the listening at once.
   const followLogin = signIn.signedIn && view.channel?.kind === 'twitch' ? view.channel.login : null
+  const followUser = followLogin === null ? null : signIn.user
+  /** The channel and account the watch was last told to follow. */
+  const followed = useRef<{ login: string; user: string | null } | null>(null)
   useEffect(() => {
     const watch = raidWatch.current
     if (!watch) return
     if (followLogin === null) {
+      followed.current = null
       watch.follow(null)
       return
     }
-    const timer = setTimeout(() => watch.follow(followLogin), FOLLOW_AFTER_MS)
+    // Another account's token took over (newest wins): the socket and its subscription were made for the one before, so
+    // they close and the same channel is followed again at once on the new account's (it has been on 5 s already).
+    const before = followed.current
+    if (before !== null && before.user !== followUser) {
+      watch.follow(null)
+      followed.current = null
+      if (before.login === followLogin) {
+        followed.current = { login: followLogin, user: followUser }
+        watch.follow(followLogin)
+        return
+      }
+    }
+    const timer = setTimeout(() => {
+      followed.current = { login: followLogin, user: followUser }
+      watch.follow(followLogin)
+    }, FOLLOW_AFTER_MS)
     return () => clearTimeout(timer)
-  }, [followLogin])
+  }, [followLogin, followUser])
   // A hop still starting after 15 s may be on a player that died following the raid: it gets a new one.
-  const hopWaiting = hop !== null && !hop.rebuilt ? hop.channel : null
+  const hopWaiting = hop !== null && !hop.rebuilt && !hop.played ? hop.channel : null
   useEffect(() => {
     if (hopWaiting === null) return
     const timer = setTimeout(() => {
@@ -447,11 +471,13 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
         setFresh(last.channel)
         timer = setTimeout(() => setFresh(null), BANNER_MS)
       }
-      // A raid's hop is forgotten once another channel is on, and gets its new player at once if it fails, unexplained,
-      // before it plays. Last, as a new player tunes again and so calls this listener again from inside it.
+      // A raid's hop is forgotten once another channel is on, and done once it plays. Before that, it gets its new player at
+      // once if it fails unexplained, or says offline: the raider's own late offline can be taken as the hop's answer.
+      // Last, as a new player tunes again and so calls this listener again from inside it.
       const hopped = hopNow.current
       if (hopped && last.channel !== hopped.channel) keepHop(null)
-      else if (hopped && !hopped.rebuilt && last.state === 'failed' && last.reason === null && before.state !== 'failed') rebuild()
+      else if (hopped && !hopped.played && last.state === 'playing') keepHop({ ...hopped, played: true })
+      else if (hopped && !hopped.rebuilt && !hopped.played && last.state === 'failed' && (last.reason === null || last.reason === 'offline') && before.state !== 'failed') rebuild()
     })
     return () => {
       off()
@@ -572,7 +598,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
             state={state}
             live={liveOf(channel)}
             debug={debug}
-            note={stopText(channel.name, state, reason)}
+            note={stopText(channel.name, state, reason) ?? hopNote}
             compact
           />
         </Slot>
