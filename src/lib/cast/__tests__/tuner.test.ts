@@ -290,7 +290,7 @@ describe('one tuner over three players', () => {
     // A stream that stalls is Cast's own player, never rebuilt this way.
     t.tuner.tune(stream('news'))
     expect(t.tick(2 * EMBED_FAIL_AFTER_MS)).toMatchObject({ state: 'failed', reason: null })
-    const stops = t.stream.stop.mock.calls.length
+    const stops = vi.mocked(t.stream.stop).mock.calls.length
     t.tuner.tune(stream('weather'))
     expect(t.stream.stop).toHaveBeenCalledTimes(stops)
   })
