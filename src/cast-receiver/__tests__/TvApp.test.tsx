@@ -432,6 +432,17 @@ describe('when it does not play', () => {
     expect(screen.getByText('News One has finished. Press Up or Down for another channel.')).toBeInTheDocument()
   })
 
+  it('keeps the guide open for a recording that finishes after 20 s with no key pressed', async () => {
+    await playing()
+    plays(20_000)
+    sample = { time: 60, paused: false, ended: true, stopped: false }
+    wait(250)
+    expect(guide()).toBeInTheDocument()
+    wait(1_000)
+    expect(guide()).toBeInTheDocument()
+    expect(sent[sent.length - 1]).toMatchObject({ state: 'ended', ui: 'guide' })
+  })
+
   it('goes back to the start screen when playing is stopped', async () => {
     await playing()
     sample = { time: 60, paused: false, ended: false, stopped: true }

@@ -160,6 +160,9 @@ export function remote(previous: RemoteState, event: RemoteEvent, now: number, c
     state.bar = null
     state.guide = guide
     state.stopGuide = true
+    // Its 15 s count starts now: a stop the tuner finds in its own tick is followed in the same task by that tick, whose
+    // context still says the picture plays, so a guide counted from the last key would close before it ever drew.
+    state.lastInputAt = now
     effects.push({ type: 'refreshList' })
     return done(false)
   }
