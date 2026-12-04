@@ -29,7 +29,7 @@ vi.mock('../../components/streams/StreamGrid', () => ({
 const entry = (id: string, name: string, groups: number[] = [0]): StreamEntry => ({ id, name, groups, country: null, logo: null, kind: 'hls', pinned: false, state: 'working', url: `https://h.test/${id}.m3u8` })
 const LIST: StreamSnapshot = { generated: '', defaultId: 'aaa', groups: ['News'], streams: [entry('aaa', 'Alpha'), entry('bbb', 'Beta')] }
 
-const asked = { load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn(), watch: vi.fn(), sendLists: vi.fn(), sendKey: vi.fn(), control: vi.fn() }
+const asked = { load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn(), watch: vi.fn(), sendLists: vi.fn(), sendKey: vi.fn(), control: vi.fn(), signIn: vi.fn() }
 const closeFloat = vi.fn()
 
 let setCast: (view: Partial<CastView>) => void

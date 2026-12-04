@@ -19,16 +19,18 @@ interface TvBannerProps {
   compact?: boolean
   /** The one-row form for the band below a squeezed picture (about 4 rem tall). */
   band?: boolean
+  /** Said in place of the state word: why the picture stopped, or where a raid came from. */
+  note?: string | null
 }
 
 const WORDS: Partial<Record<TvState, string>> = { tuning: 'Tuning…', buffering: 'Buffering…', paused: 'Paused' }
 
 /** What is on: the state above the name (rainbow while tuning), the player's line under it, PRISM's mark at the end. */
-export default function TvBanner({ name, entry, group, state, live, debug, compact = false, band = false }: TvBannerProps) {
-  const word = state === null ? null : (WORDS[state] ?? (state === 'playing' ? (live ? 'Live' : 'Playing') : null))
+export default function TvBanner({ name, entry, group, state, live, debug, compact = false, band = false, note = null }: TvBannerProps) {
+  const word = note ?? (state === null ? null : (WORDS[state] ?? (state === 'playing' ? (live ? 'Live' : 'Playing') : null)))
   const stateLine = (
     <>
-      {word && <span className={state === 'tuning' ? 'tv-state-rainbow' : undefined}>{word}</span>}
+      {word && <span className={state === 'tuning' && !note ? 'tv-state-rainbow' : undefined}>{word}</span>}
       {word && group && ' · '}
       {group}
     </>

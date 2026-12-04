@@ -106,7 +106,7 @@ const live = (over: Partial<VideoPageData> = {}) =>
     data: data({ channelId: 'UC1', live: { state: 'live', viewerCount: 5, startedAt: null }, ...over }),
   })
 
-const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {} } satisfies CastApi
+const CASTING = { ...NO_CAST, connected: true, device: 'TV', now: tvNow('a', 'News One', 'playing'), load: () => {}, start: () => {}, tune: () => {}, togglePause: () => {}, stop: () => {}, clearEnded: () => {}, offer: () => {}, watch: () => {}, sendLists: () => {}, sendKey: () => {}, control: () => {}, signIn: () => {} } satisfies CastApi
 
 describe('YoutubePlayerPage while casting', () => {
   it.each([true, false])('says above the player what the TV plays (live: %s)', (isLive) => {

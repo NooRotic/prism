@@ -6,7 +6,9 @@ import type { CastChannel, CastLoadData, CastStream, FailReason, NowMessage, ToT
 import type { CastEngine, EngineReport, EngineSample, PlayEngine } from '../../lib/cast/tuner'
 import { loadStreamSnapshot, refreshStreamSnapshot, type StreamEntry, type StreamSnapshot } from '../../lib/streamsApi'
 import { fetchTvSettings } from '../../lib/tvSettingsApi'
-import TvApp from '../TvApp'
+import TvApp, { FOLLOW_AFTER_MS, HOP_REBUILD_MS, type TvAppProps } from '../TvApp'
+import { createRaidWatch, EVENTSUB_URL, type Raid, type RaidStatus, type RaidWatch, type SocketLike } from '../raids'
+import { createTwitchSignIn, type FetchFn, type SignInView, type TwitchSignIn } from '../twitchSignIn'
 
 vi.mock('../../lib/streamsApi', async (original) => ({ ...(await original<object>()), loadStreamSnapshot: vi.fn(), refreshStreamSnapshot: vi.fn() }))
 vi.mock('../../lib/tvSettingsApi', () => ({ fetchTvSettings: vi.fn() }))
@@ -24,7 +26,7 @@ let report: EngineReport
 let reportCalls: number
 let loads: CastStream[]
 let senderLoad: (stream: CastStream, data: CastLoadData | null) => void
-let sendMessage: (message: ToTv) => void
+let sendMessage: (message: ToTv, senderId: string) => void
 let engineError: (reason: FailReason | null) => void
 let sent: NowMessage[]
 const leave = vi.fn()
@@ -77,7 +79,32 @@ function embedFake(name: string) {
 }
 let twitch: ReturnType<typeof embedFake>
 let youtube: ReturnType<typeof embedFake>
-const send = (message: ToTv) => act(() => sendMessage(message))
+const send = (message: ToTv, from = 'computer') => act(() => sendMessage(message, from))
+
+/** The TV's Twitch sign-in, standing in: what it shows is set by hand. */
+function fakeSignIn(start: Partial<SignInView> = {}) {
+  let view: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map(), ...start }
+  const listeners = new Set<() => void>()
+  const signIn = {
+    give: vi.fn(),
+    wentOffline: vi.fn(),
+    helix: vi.fn(async () => ({ status: 0, body: null })),
+    view: () => view,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    dispose: vi.fn(),
+  } satisfies TwitchSignIn
+  const set = (change: Partial<SignInView>) =>
+    act(() => {
+      view = { ...view, ...change }
+      listeners.forEach((listener) => listener())
+    })
+  return { signIn, set }
+}
 
 /** A key with its own time, as the device stamps it. */
 function key(name: string, type: 'keydown' | 'keyup' = 'keydown') {
@@ -102,7 +129,7 @@ function plays(ms: number) {
   }
 }
 
-async function open(list: StreamSnapshot | null = LIST) {
+async function open(list: StreamSnapshot | null = LIST, more: Partial<TvAppProps> = {}) {
   vi.mocked(loadStreamSnapshot).mockResolvedValue(list ? { kind: 'ready', snapshot: list } : { kind: 'unavailable' })
   vi.mocked(refreshStreamSnapshot).mockResolvedValue({ kind: 'unavailable' })
   twitch = embedFake('twitch')
@@ -116,6 +143,7 @@ async function open(list: StreamSnapshot | null = LIST) {
         sendMessage = l
         return () => {}
       }}
+      {...more}
     />,
   )
   await act(async () => {})
@@ -227,7 +255,7 @@ describe('flipping with the guide closed', () => {
 
   it('moves through the favorites of the latest star on the computer', async () => {
     await playing()
-    act(() => sendMessage({ v: 1, type: 'context', favorites: ['news', 'sports'] }))
+    act(() => sendMessage({ v: 1, type: 'context', favorites: ['news', 'sports'] }, 'computer'))
     press('ArrowDown')
     expect(banner()).toHaveTextContent('Sports Live')
   })
@@ -327,7 +355,7 @@ describe('the guide', () => {
     press('ArrowLeft') // the last group: Fun
     press('ArrowDown')
     expect(highlighted()).toHaveTextContent('Retro Films')
-    act(() => sendMessage({ v: 1, type: 'context', favorites: [] })) // Favorites goes: one group fewer
+    act(() => sendMessage({ v: 1, type: 'context', favorites: [] }, 'computer')) // Favorites goes: one group fewer
     expect(highlighted()).toHaveTextContent('Retro Films')
     press('Enter')
     expect(loads.map((s) => s.id)).toEqual(['films'])
@@ -366,11 +394,18 @@ describe('when it does not play', () => {
     expect(sent.at(-1)).toMatchObject({ id: 'news', state: 'failed' })
   })
 
-  it('says so at once on an error, and tunes it again on OK, OK', async () => {
-    await playing()
-    sample = null
+  /** A channel whose picture never started: it keeps the message, so Up and Down keep flipping. */
+  async function neverPlayed() {
+    await open()
+    act(() => senderLoad(SENT, DATA))
+    wait(250)
     act(() => engineError(null))
+  }
+
+  it('says so at once on an error before the picture started, and tunes it again on OK, OK', async () => {
+    await neverPlayed()
     expect(screen.getByText(FAILED)).toBeInTheDocument()
+    expect(guide()).toBeNull()
     press('Enter')
     press('Enter')
     expect(loads.map((s) => s.id)).toEqual(['news'])
@@ -379,19 +414,33 @@ describe('when it does not play', () => {
   })
 
   it('steps aside for the names of a flip', async () => {
-    await playing()
-    sample = null
-    act(() => engineError(null))
+    await neverPlayed()
     press('ArrowDown')
     expect(screen.queryByText(FAILED)).toBeNull()
     expect(banner()).toHaveTextContent('Retro Films')
   })
 
-  it('says when a recording has finished', async () => {
+  it('opens the guide when a recording has finished, and Back gives the message', async () => {
     await playing()
     sample = { time: 60, paused: false, ended: true, stopped: false }
     wait(250)
+    expect(guide()).toBeInTheDocument()
+    expect(now()).toHaveTextContent('News One has finished')
+    expect(screen.queryByRole('alert')).toBeNull()
+    press('BrowserBack')
+    expect(guide()).toBeNull()
     expect(screen.getByText('News One has finished. Press Up or Down for another channel.')).toBeInTheDocument()
+  })
+
+  it('keeps the guide open for a recording that finishes after 20 s with no key pressed', async () => {
+    await playing()
+    plays(20_000)
+    sample = { time: 60, paused: false, ended: true, stopped: false }
+    wait(250)
+    expect(guide()).toBeInTheDocument()
+    wait(1_000)
+    expect(guide()).toBeInTheDocument()
+    expect(sent[sent.length - 1]).toMatchObject({ state: 'ended', ui: 'guide' })
   })
 
   it('goes back to the start screen when playing is stopped', async () => {
@@ -424,8 +473,8 @@ describe('the share card', () => {
   })
 
   it('says a channel that is not working is not working', async () => {
-    await playing()
-    sample = null
+    await open()
+    act(() => senderLoad(SENT, DATA))
     act(() => engineError(null))
     press('ArrowRight')
     expect(card()).toHaveTextContent('Not available right now')
@@ -494,9 +543,8 @@ describe('the clock', () => {
   })
 
   it('is not over a channel that does not play', async () => {
-    await playing()
-    plays(6000)
-    sample = null
+    await open()
+    act(() => senderLoad(SENT, DATA))
     act(() => engineError(null))
     expect(clock()).toBeNull()
   })
@@ -513,9 +561,9 @@ describe('the debug line', () => {
   })
 
   it('puts the player’s error under a channel that does not play', async () => {
-    await playing()
+    await open()
+    act(() => senderLoad(SENT, DATA))
     report = { engine: 'shaka', step: 'ERROR 905' }
-    sample = null
     act(() => engineError(null))
     wait(1000)
     expect(document.querySelector('.tv-message')).toHaveTextContent(/ERROR 905/)
@@ -667,7 +715,7 @@ describe('squeeze-back', () => {
   it('keeps the picture full when nothing plays, so a failure message may sit over it', async () => {
     await playing()
     act(() => engineError(null))
-    press('Enter')
+    expect(guide()).toBeInTheDocument()
     expect(document.documentElement.dataset.picture).toBe('full')
   })
 })
@@ -899,5 +947,457 @@ describe('Twitch and YouTube on the TV', () => {
     youtube.report = { engine: 'youtube', step: null, duration: 7200 }
     embedPlays(youtube, 5000)
     expect(lastNow()).toMatchObject({ kind: 'youtube', state: 'playing', at: null, duration: null })
+  })
+
+  describe('when the picture stops', () => {
+    it('opens the guide on Twitch Live, on the next channel, saying the streamer is offline', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      expect(guide()).toBeInTheDocument()
+      expect(document.querySelector('.tv-guide-label')).toHaveTextContent('Twitch Live')
+      expect(highlighted()).toHaveTextContent('vio')
+      expect(now()).toHaveTextContent('denims is offline')
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(lastNow()).toMatchObject({ state: 'failed', reason: 'offline', ui: 'guide' })
+    })
+
+    it('stands on the first of Twitch Live when the channel is not in it', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('raided')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      expect(highlighted()).toHaveTextContent('audrareins')
+    })
+
+    it('keeps the message for a channel that never played, so Up and Down keep flipping', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      twitch.fail('offline')
+      expect(guide()).toBeNull()
+      expect(screen.getByRole('alert')).toHaveTextContent('denims is offline. Press Up or Down for another channel.')
+    })
+
+    it('stays open while nothing plays, and the TV still leaves after 10 quiet minutes', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      wait(60_000)
+      expect(guide()).toBeInTheDocument()
+      expect(leave).not.toHaveBeenCalled()
+      wait(10 * 60_000)
+      expect(leave).toHaveBeenCalled()
+    })
+
+    it('tunes the channel picked in it, and the stopped one again on OK', async () => {
+      await open()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      press('Enter')
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(expect.objectContaining({ login: 'vio' }))
+      expect(guide()).toBeNull()
+    })
+
+    it('says an ended stream from the list is not available, in its own group', async () => {
+      await playing()
+      act(() => engineError(null))
+      expect(guide()).toBeInTheDocument()
+      expect(now()).toHaveTextContent('News One is not available right now')
+    })
+
+    it('leaves a flip that waits alone', async () => {
+      await playing()
+      key('ArrowDown')
+      sample = null
+      act(() => engineError(null))
+      expect(guide()).toBeNull()
+      expect(banner()).toHaveTextContent('Retro Films')
+    })
+  })
+
+  describe('with the computer’s Twitch sign-in', () => {
+    const TOKEN = 'abcdefghij0123456789abcdefghij'
+    const OWN = [TW('own_new'), TW('own_old')]
+
+    it('hands the token to the TV’s sign-in, with the computer it came from', async () => {
+      const { signIn } = fakeSignIn()
+      await open(LIST, { twitch: signIn })
+      send({ v: 1, type: 'twitch-sign-in', token: TOKEN }, 'laptop')
+      expect(signIn.give).toHaveBeenCalledWith(TOKEN, 'laptop')
+      send({ v: 1, type: 'twitch-sign-in', token: null }, 'phone')
+      expect(signIn.give).toHaveBeenLastCalledWith(null, 'phone')
+    })
+
+    it('shows the TV’s own Twitch Live while its fetch works, whatever the computer sends', async () => {
+      const { signIn } = fakeSignIn({ given: true, signedIn: true, own: { entries: OWN, at: Date.now() } })
+      await open(LIST, { twitch: signIn })
+      wait(1000)
+      send(LISTS)
+      send(watch(TWITCH('own_new')))
+      press('Enter')
+      expect(guide()).toHaveTextContent('own_old')
+      expect(guide()).not.toHaveTextContent('audrareins')
+    })
+
+    it('shows the computer’s newer list while the TV’s fetch fails, and the TV’s again when it is newer', async () => {
+      const { signIn, set } = fakeSignIn({ given: true, signedIn: true, failing: true, own: { entries: OWN, at: Date.now() } })
+      await open(LIST, { twitch: signIn })
+      wait(1000)
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      press('Enter')
+      expect(guide()).toHaveTextContent('audrareins')
+      wait(1000)
+      set({ signedIn: false, failing: false, own: { entries: OWN, at: Date.now() } })
+      expect(guide()).toHaveTextContent('own_old')
+    })
+
+    it('asks for an early fetch when a Twitch channel answers offline, and only then', async () => {
+      const { signIn } = fakeSignIn({ given: true, signedIn: true })
+      await open(LIST, { twitch: signIn })
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      twitch.fail(null)
+      expect(signIn.wentOffline).not.toHaveBeenCalled()
+      send(watch(TWITCH('vio')))
+      twitch.fail('offline')
+      expect(signIn.wentOffline).toHaveBeenCalledTimes(1)
+    })
+
+    it('says in the debug line where Twitch Live came from, only once a token was given', async () => {
+      const { signIn, set } = fakeSignIn()
+      await open(LIST, { twitch: signIn })
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      wait(250)
+      expect(banner()).not.toHaveTextContent('Twitch Live:')
+      set({ given: true, signedIn: true, own: { entries: OWN, at: Date.now() } })
+      wait(250)
+      expect(banner()).toHaveTextContent(/Twitch Live: TV, \d+ s/)
+    })
+  })
+
+  describe('following a raid', () => {
+    const AUDRA = TWITCH('audrareins')
+    const COHH: CastChannel = { kind: 'twitch', login: 'cohhcarnage', name: 'CohhCarnage', logo: null }
+    const RAID: Raid = { fromLogin: 'audrareins', fromName: 'AudraReins', toLogin: 'cohhcarnage', toName: 'CohhCarnage' }
+
+    /** The raid watch, standing in: which channel it is told to follow, and a raid sent by hand. */
+    function fakeRaids() {
+      let onRaid: ((raid: Raid) => void) | null = null
+      let status: RaidStatus = 'off'
+      const listeners = new Set<() => void>()
+      const follow = vi.fn<(login: string | null) => void>()
+      const watch: RaidWatch = {
+        follow,
+        status: () => status,
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        dispose: vi.fn(),
+      }
+      const factory = vi.fn((given: (raid: Raid) => void) => {
+        onRaid = given
+        return watch
+      })
+      const raid = (r: Raid) => act(() => onRaid?.(r))
+      const setStatus = (next: RaidStatus) =>
+        act(() => {
+          status = next
+          listeners.forEach((listener) => listener())
+        })
+      return { factory, follow, watch, raid, setStatus }
+    }
+
+    async function signedIn() {
+      const fake = fakeSignIn({ given: true, signedIn: true, user: 'u1' })
+      const raids = fakeRaids()
+      await open(LIST, { twitch: fake.signIn, raids: raids.factory })
+      return { ...fake, raids }
+    }
+
+    it('follows a live Twitch channel’s raids once it has been on 5 s, and says so in the debug line', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS - 1)
+      expect(raids.follow).not.toHaveBeenCalledWith('audrareins')
+      wait(1)
+      expect(raids.follow).toHaveBeenLastCalledWith('audrareins')
+      raids.setStatus('on')
+      wait(250)
+      expect(banner()).toHaveTextContent('raids: on')
+    })
+
+    it('follows nothing at once for a stream from the list, or when the sign-in is dropped', async () => {
+      const { raids, set } = await signedIn()
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS)
+      act(() => senderLoad(SENT, DATA))
+      expect(raids.follow).toHaveBeenLastCalledWith(null)
+      send(watch(TWITCH('vio')))
+      wait(FOLLOW_AFTER_MS)
+      expect(raids.follow).toHaveBeenLastCalledWith('vio')
+      set({ signedIn: false })
+      expect(raids.follow).toHaveBeenLastCalledWith(null)
+    })
+
+    it('never follows a channel flipped past within 5 s', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      wait(3_000)
+      send(watch(TWITCH('denims')))
+      wait(FOLLOW_AFTER_MS)
+      expect(raids.follow).not.toHaveBeenCalledWith('audrareins')
+      expect(raids.follow).toHaveBeenLastCalledWith('denims')
+    })
+
+    it('a raid from the playing channel tunes the raided one, says who raided, and opens no guide', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      expect(banner()).toHaveTextContent('CohhCarnage')
+      expect(banner()).toHaveTextContent('Raid from AudraReins')
+      expect(guide()).toBeNull()
+      expect(lastNow()).toMatchObject({ name: 'CohhCarnage', kind: 'twitch', state: 'tuning' })
+    })
+
+    it('a raid from a channel the viewer has left is ignored', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      send(watch(TWITCH('denims')))
+      raids.raid(RAID)
+      expect(twitch.engine.load).not.toHaveBeenCalledWith(COHH)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(TWITCH('denims'))
+    })
+
+    it('a raid while the stopped channel’s guide is open closes it and tunes the raided channel', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      twitch.fail('offline')
+      expect(guide()).toBeInTheDocument()
+      raids.raid(RAID)
+      expect(guide()).toBeNull()
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+    })
+
+    it('builds a new player for a hop still starting after 15 s, once', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      twitch.sample = null // the old player died following the raid: it says nothing more
+      const loadsBefore = twitch.engine.load.mock.calls.length
+      wait(HOP_REBUILD_MS - 1)
+      expect(twitch.engine.stop).not.toHaveBeenCalled()
+      wait(1)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(twitch.engine.load).toHaveBeenCalledTimes(loadsBefore + 1)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      expect(banner()).toHaveTextContent('raid: new player')
+      wait(HOP_REBUILD_MS)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('builds a new player at once when the hop fails with no reason, once', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      twitch.fail(null)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      twitch.fail(null)
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('alert')).toHaveTextContent('CohhCarnage is not available right now')
+    })
+
+    it('a hop that says offline before it plays gets a new player once: the raider’s own late offline may have answered it', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      twitch.fail('offline')
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      twitch.fail('offline')
+      expect(twitch.engine.stop).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('alert')).toHaveTextContent('CohhCarnage is offline')
+    })
+
+    it('a hop that has played is done: a later failure opens the stop guide and builds no new player', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      embedPlays(twitch, 0)
+      twitch.fail(null)
+      expect(twitch.engine.stop).not.toHaveBeenCalled()
+      expect(guide()).toBeInTheDocument()
+      expect(now()).toHaveTextContent('CohhCarnage is not available right now')
+      expect(now()).not.toHaveTextContent('raid: new player')
+    })
+
+    it('a raid while a flip the viewer pressed is waiting is not followed: the flip is tuned', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      press('ArrowDown')
+      wait(200)
+      raids.raid(RAID)
+      wait(1_000)
+      expect(twitch.engine.load).not.toHaveBeenCalledWith(COHH)
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(expect.objectContaining({ login: 'denims' }))
+    })
+
+    it('says who raided beside the guide too, while the hop starts', async () => {
+      const { raids } = await signedIn()
+      send(LISTS)
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      press('Enter')
+      expect(guide()).toBeInTheDocument()
+      expect(now()).toHaveTextContent('Raid from AudraReins')
+    })
+
+    it('another account’s token follows the same channel again at once, as that account', async () => {
+      const { raids, set } = await signedIn()
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS)
+      expect(raids.follow).toHaveBeenLastCalledWith('audrareins')
+      raids.follow.mockClear()
+      set({ failing: true })
+      expect(raids.follow).not.toHaveBeenCalled()
+      set({ user: 'u2' })
+      expect(raids.follow.mock.calls).toEqual([[null], ['audrareins']])
+    })
+
+    it('a hop that plays needs no new player', async () => {
+      const { raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      embedPlays(twitch, 0)
+      wait(HOP_REBUILD_MS)
+      expect(twitch.engine.stop).not.toHaveBeenCalled()
+    })
+
+    it('without a raid watch, nothing is followed and the TV works as before', async () => {
+      const { signIn } = fakeSignIn({ given: true, signedIn: true })
+      await open(LIST, { twitch: signIn })
+      send(watch(AUDRA))
+      wait(FOLLOW_AFTER_MS)
+      expect(banner()).not.toHaveTextContent('raids:')
+    })
+
+    it('the token is in nothing the TV shows, tells, logs or opens, through sign-in, fetch, failure, raid and drop', async () => {
+      const TOKEN = 'abcdefghij0123456789abcdefghij'
+      const consoles = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => {}))
+      let liveAnswers = 0
+      const answer = (status: number, body: unknown) => ({ status, json: async () => body })
+      const fetchFn = vi.fn<FetchFn>(async (url, init) => {
+        if (url === 'https://id.twitch.tv/oauth2/validate') return answer(200, { client_id: 'cid', user_id: 'u1', login: 'viewer', scopes: ['user:read:follows'], expires_in: 3600 })
+        if (url.includes('/helix/streams/followed')) {
+          liveAnswers += 1
+          // The first fetch fails; the next brings the list.
+          return liveAnswers === 1
+            ? answer(500, { message: `bad ${TOKEN}` })
+            : answer(200, { data: [{ user_id: '11', user_login: 'audrareins', user_name: 'AudraReins', game_name: 'Art', thumbnail_url: null, started_at: '2026-12-03T10:00:00Z' }], pagination: {} })
+        }
+        if (url.includes('/helix/users?login=')) return answer(200, { data: [{ id: '11', login: 'audrareins' }] })
+        if (url.endsWith('/helix/eventsub/subscriptions') && init?.method === 'POST') return answer(202, { data: [{ id: 'sub1' }] })
+        return answer(204, null)
+      })
+      const sockets: (SocketLike & { url: string })[] = []
+      const signIn = createTwitchSignIn(fetchFn)
+      const flush = () =>
+        act(async () => {
+          for (let i = 0; i < 20; i += 1) await Promise.resolve()
+        })
+      await open(LIST, {
+        twitch: signIn,
+        raids: (onRaid) =>
+          createRaidWatch({
+            helix: signIn.helix,
+            idOf: (login) => signIn.view().ids.get(login) ?? null,
+            open: (url) => {
+              const socket = { url, onmessage: null, onclose: null, close: () => {} }
+              sockets.push(socket)
+              return socket
+            },
+            onRaid,
+          }),
+      })
+      send({ v: 1, type: 'twitch-sign-in', token: TOKEN }, 'laptop')
+      await flush()
+      expect(signIn.view()).toMatchObject({ signedIn: true, failing: true })
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      wait(FOLLOW_AFTER_MS)
+      await flush()
+      expect(sockets.map((s) => s.url)).toEqual([EVENTSUB_URL])
+      act(() => sockets[0].onmessage?.({ data: JSON.stringify({ metadata: { message_type: 'session_welcome' }, payload: { session: { id: 'session1', keepalive_timeout_seconds: 30 } } }) }))
+      await flush()
+      act(() =>
+        sockets[0].onmessage?.({
+          data: JSON.stringify({
+            metadata: { message_type: 'notification' },
+            payload: {
+              subscription: { id: 'sub1', type: 'channel.raid' },
+              event: { from_broadcaster_user_id: '11', from_broadcaster_user_login: 'audrareins', from_broadcaster_user_name: 'AudraReins', to_broadcaster_user_id: '22', to_broadcaster_user_login: 'cohhcarnage', to_broadcaster_user_name: 'CohhCarnage', viewers: 5 },
+            },
+          }),
+        }),
+      )
+      expect(twitch.engine.load).toHaveBeenLastCalledWith(COHH)
+      wait(60_000)
+      await flush()
+      expect(signIn.view().failing).toBe(false)
+      send({ v: 1, type: 'twitch-sign-in', token: null }, 'laptop')
+      expect(signIn.view().signedIn).toBe(false)
+      wait(1_000)
+
+      expect(liveAnswers).toBeGreaterThanOrEqual(2)
+      expect(JSON.stringify(sent)).not.toContain(TOKEN)
+      // Every argument as it could be read: an object's fields and an error's message too, not "[object Object]".
+      const shown = (arg: unknown): string => {
+        if (arg instanceof Error) return `${arg.message} ${arg.stack ?? ''}`
+        if (typeof arg === 'string') return arg
+        try {
+          return JSON.stringify(arg) ?? String(arg)
+        } catch {
+          return String(arg)
+        }
+      }
+      for (const spy of consoles) for (const call of spy.mock.calls) expect(call.map(shown).join(' ')).not.toContain(TOKEN)
+      // The markup, so an attribute (a title, a data- field, a frame's address) counts as much as the text.
+      expect(document.body.innerHTML).not.toContain(TOKEN)
+      expect(document.title).not.toContain(TOKEN)
+      for (const socket of sockets) expect(socket.url).not.toContain(TOKEN)
+      for (const [url, init] of fetchFn.mock.calls) {
+        expect(url).not.toContain(TOKEN)
+        if (JSON.stringify(init ?? {}).includes(TOKEN)) expect(url.startsWith('https://id.twitch.tv/oauth2/validate') || url.startsWith('https://api.twitch.tv/helix/')).toBe(true)
+      }
+      consoles.forEach((spy) => spy.mockRestore())
+      signIn.dispose()
+    })
   })
 })

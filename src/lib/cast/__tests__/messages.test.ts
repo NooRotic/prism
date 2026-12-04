@@ -189,3 +189,34 @@ describe('chapters and what is open on the TV', () => {
     expect(parseNow(NOW)?.ui).toBeNull()
   })
 })
+
+describe('the Twitch sign-in', () => {
+  const TOKEN = 'abcdefghij0123456789abcdefghij'
+
+  it('takes a token of 20 to 64 letters and digits, or null', () => {
+    expect(parseToTv({ v: 1, type: 'twitch-sign-in', token: TOKEN })).toEqual({ v: 1, type: 'twitch-sign-in', token: TOKEN })
+    expect(parseToTv({ v: 1, type: 'twitch-sign-in', token: null })).toEqual({ v: 1, type: 'twitch-sign-in', token: null })
+    expect(parseToTv(JSON.stringify({ v: 1, type: 'twitch-sign-in', token: 'A1'.repeat(32) }))).toMatchObject({ token: 'A1'.repeat(32) })
+  })
+
+  it('ignores anything else', () => {
+    for (const token of ['a'.repeat(19), 'a'.repeat(65), 'abcdefghij-0123456789', 'abcdefghij 0123456789', 42, undefined, {}]) {
+      expect(parseToTv({ v: 1, type: 'twitch-sign-in', token })).toBeNull()
+    }
+    expect(parseToTv({ v: 1, type: 'twitch-sign-in' })).toBeNull()
+    expect(parseToTv({ v: 2, type: 'twitch-sign-in', token: TOKEN })).toBeNull()
+  })
+})
+
+describe('caps.accepts', () => {
+  it('keeps only the messages PRISM knows', () => {
+    expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in', 'other', 7] })).toEqual({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in'] })
+  })
+
+  it('is left out for a TV that does not say, which still parses', () => {
+    const caps = parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls'] })
+    expect(caps).toEqual({ v: 1, type: 'caps', tv: 2, kinds: ['hls'] })
+    expect(caps).not.toHaveProperty('accepts')
+    expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: 'twitch-sign-in' })).not.toHaveProperty('accepts')
+  })
+})

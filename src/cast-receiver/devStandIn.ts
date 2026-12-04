@@ -4,7 +4,9 @@ import type { CastLoadData, CastStream, ToTv } from '../lib/cast/messages'
 import { fromEntry } from '../lib/cast/messages'
 import type { CastEngine, PlayEngine } from '../lib/cast/tuner'
 import { loadStreamSnapshot } from '../lib/streamsApi'
+import { raidsFor } from './raids'
 import type { TvAppProps } from './TvApp'
+import { createTwitchSignIn } from './twitchSignIn'
 
 export async function devProps(): Promise<TvAppProps> {
   const result = await loadStreamSnapshot()
@@ -38,16 +40,21 @@ export async function devProps(): Promise<TvAppProps> {
     begin()
     senderLoad?.(fromEntry(streams[0]), { v: 1, id: streams[0].id, kind: streams[0].kind, live: true, favorites: streams.slice(0, 12).map((s) => s.id), group: null })
   }, 3000)
+  const twitch = createTwitchSignIn(window.fetch.bind(window))
   // Twitch and YouTube stand in with the same pretend clock; their kind shows in the debug line.
   const pretend = (name: string): PlayEngine => ({ ...engine, report: () => ({ ...engine.report(), engine: `stand-in ${name}` }) })
   return {
     engines: { stream: engine, twitch: pretend('twitch'), youtube: pretend('youtube') },
     sendNow: (message) => console.info('now', message),
     leave: () => console.info('leave'),
-    // In the dev tools: window.prismTvSend({ v: 1, type: 'watch', channel: { kind: 'twitch', login: 'vio', name: 'vio', logo: null } })
+    // In the dev tools: window.prismTvSend({ v: 1, type: 'watch', channel: { kind: 'twitch', login: 'vio', name: 'vio', logo: null } }).
+    // Every message comes from one pretend computer, 'dev' (a sign-in belongs to the sender that gave it).
     onMessage: (listener) => {
-      ;(window as unknown as { prismTvSend?: (message: ToTv) => void }).prismTvSend = listener
+      ;(window as unknown as { prismTvSend?: (message: ToTv) => void }).prismTvSend = (message) => listener(message, 'dev')
       return () => {}
     },
+    twitch,
+    // A real sign-in given with prismTvSend follows real raids, over a real socket.
+    raids: raidsFor(twitch),
   }
 }

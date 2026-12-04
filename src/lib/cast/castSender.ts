@@ -63,6 +63,11 @@ export interface CastSender {
   sendKey(key: RemoteKey): void
   /** Play, pause or seek what is on. */
   control(action: 'play' | 'pause' | 'seek', value?: number): void
+  /**
+   * The viewer's Twitch token, or null once signed out. A TV whose caps accept it gets it once per connection, and again when
+   * it changes; a null goes only to a TV this connection gave a token to. Signing out itself is the page's, unchanged.
+   */
+  signIn(token: string | null): void
   view(): CastView
   subscribe(listener: () => void): () => void
 }
@@ -122,6 +127,10 @@ export function createCastSender(): CastSender {
   /** The lists last asked for, and what was last sent of them (sent again to each new session). */
   let lists: Omit<ListsMessage, 'v' | 'type'> = {}
   let listsSent: string | null = null
+  /** The viewer's Twitch token as the page last gave it; this connection's TV takes one (its caps say), and what it was sent. */
+  let token: string | null = null
+  let acceptsSignIn = false
+  let tokenSent: string | null = null
   const listeners = new Set<() => void>()
 
   function set(change: Partial<CastView>): void {
@@ -162,6 +171,18 @@ export function createCastSender(): CastSender {
     sendToTv({ v: 1, type: 'lists', ...lists })
   }
 
+  /** Every connection counts as newest: its TV gets the token once, then each new one, and a null after a sign-out. */
+  function sendSignIn(): void {
+    if (!session || !acceptsSignIn) return
+    if (token !== null && token !== tokenSent) {
+      tokenSent = token
+      sendToTv({ v: 1, type: 'twitch-sign-in', token })
+    } else if (token === null && tokenSent !== null) {
+      tokenSent = null
+      sendToTv({ v: 1, type: 'twitch-sign-in', token: null })
+    }
+  }
+
   function attach(): void {
     const active = context?.getCurrentSession() ?? null
     if (!active) return
@@ -169,7 +190,12 @@ export function createCastSender(): CastSender {
     active.addMessageListener(CAST_NAMESPACE, (_namespace, text) => {
       if (session !== active) return
       const caps = parseCaps(text)
-      if (caps) return set({ tvKinds: caps.kinds })
+      if (caps) {
+        // The TV says this twice per connection: the token still goes once.
+        acceptsSignIn = caps.accepts?.includes('twitch-sign-in') ?? false
+        set({ tvKinds: caps.kinds })
+        return sendSignIn()
+      }
       const message = parseNow(text)
       if (!message) return
       const { kind, id, login, name, state, reason, surf, quality, at, duration, ui } = message
@@ -183,6 +209,8 @@ export function createCastSender(): CastSender {
     })
     markCasting(true)
     listsSent = null
+    acceptsSignIn = false
+    tokenSent = null
     sendListsNow()
     set({ connected: true, connecting: false, rejoining: false, device: active.getCastDevice().friendlyName, endedBySelf: false, stoppedOn: null })
   }
@@ -213,6 +241,8 @@ export function createCastSender(): CastSender {
     if (joining) clearTimeout(joining.timer)
     joining = null
     session = null
+    acceptsSignIn = false
+    tokenSent = null
     unstar?.()
     unstar = null
     markCasting(false)
@@ -359,6 +389,10 @@ export function createCastSender(): CastSender {
     },
     control(action, value) {
       sendToTv(action === 'seek' && typeof value === 'number' ? { v: 1, type: 'control', action, value } : { v: 1, type: 'control', action })
+    },
+    signIn(next) {
+      token = next
+      sendSignIn()
     },
     view: () => view,
     subscribe(listener) {

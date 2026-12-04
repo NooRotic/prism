@@ -266,6 +266,35 @@ describe('one tuner over three players', () => {
     expect(t.twitch.load).toHaveBeenCalledTimes(2)
   })
 
+  it('starts a channel on a new player when asked: the old one is stopped first, once', () => {
+    const t = three()
+    t.tuner.tune(TWITCH('audrareins'))
+    t.tuner.tune(TWITCH('denims'), { fresh: true })
+    expect(t.twitch.stop).toHaveBeenCalledTimes(1)
+    expect(t.twitch.stop.mock.invocationCallOrder[0]).toBeLessThan(t.twitch.load.mock.invocationCallOrder[1])
+    expect(t.twitch.load).toHaveBeenLastCalledWith(TWITCH('denims'))
+    expect(t.tuner.view()).toEqual({ channel: TWITCH('denims'), state: 'tuning', reason: null })
+  })
+
+  it('builds a new player after an embed that stopped moving with no word from its player, and keeps one that said why', () => {
+    const t = three()
+    t.tuner.tune(TWITCH('audrareins'))
+    expect(t.tick(EMBED_FAIL_AFTER_MS + 250)).toMatchObject({ state: 'failed', reason: null })
+    t.tuner.tune(TWITCH('denims'))
+    expect(t.twitch.stop).toHaveBeenCalledTimes(1)
+    expect(t.twitch.stop.mock.invocationCallOrder[0]).toBeLessThan(t.twitch.load.mock.invocationCallOrder[1])
+    // Offline is the player speaking: it is alive, so the next pick goes to it.
+    t.twitch.fail('offline')
+    t.tuner.tune(TWITCH('vio'))
+    expect(t.twitch.stop).toHaveBeenCalledTimes(1)
+    // A stream that stalls is Cast's own player, never rebuilt this way.
+    t.tuner.tune(stream('news'))
+    expect(t.tick(2 * EMBED_FAIL_AFTER_MS)).toMatchObject({ state: 'failed', reason: null })
+    const stops = vi.mocked(t.stream.stop).mock.calls.length
+    t.tuner.tune(stream('weather'))
+    expect(t.stream.stop).toHaveBeenCalledTimes(stops)
+  })
+
   it('never shows the start screen for a stop it made itself (Cast says STOPPED on a hand-over)', () => {
     const t = three()
     t.tuner.tune(stream('news'))

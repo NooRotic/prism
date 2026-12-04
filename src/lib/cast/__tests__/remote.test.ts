@@ -1,6 +1,6 @@
 import { fromStreamEntry } from '../entries'
 import type { GuideGroup } from '../surf'
-import { CARD_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEffect, type RemoteEvent, type RemoteState } from '../remote'
+import { CARD_MS, guideAfterStop, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEffect, type RemoteEvent, type RemoteState } from '../remote'
 
 const entry = (id: string) => fromStreamEntry({ id, name: id.toUpperCase(), groups: [0], country: null, logo: null, kind: 'hls', pinned: false, state: 'working', url: `https://h.test/${id}.m3u8` })
 const [A, B, C, N] = ['a', 'b', 'c', 'n'].map(entry)
@@ -30,6 +30,8 @@ function hand(ctx: RemoteContext = CTX) {
       for (let t = 400; t <= ms; t += 50) send({ type: 'keydown', key }, now + t)
     },
     taken: (now: number) => send({ type: 'taken' }, now),
+    stopped: (groupKey: string, stoppedId: string | null, now: number, use?: RemoteContext) => send({ type: 'stopped', groupKey, stoppedId }, now, use),
+    hopped: (now: number) => send({ type: 'hopped' }, now),
     tick: (now: number, use?: RemoteContext) => send({ type: 'tick' }, now, use),
     get state() {
       return state
@@ -535,5 +537,118 @@ describe('the player bar', () => {
     r.press('Enter', 0)
     r.tick(100, CTX)
     expect(r.state.bar).toBeNull()
+  })
+})
+
+describe('a picture that stops', () => {
+  const STOPPED: RemoteContext = { ...CTX, retry: true }
+
+  it('opens the guide on its group, standing on the channel after it, and asks for a fresh list', () => {
+    const r = hand(STOPPED)
+    expect(r.stopped('all', 'b', 0).claimed).toBe(false)
+    expect(r.at).toEqual({ group: 1, row: 2 })
+    expect(r.state.stopGuide).toBe(true)
+    expect(r.of('refreshList')).toHaveLength(1)
+  })
+
+  it('goes round to the first row from the last, and stands on the first when the channel has left its group', () => {
+    const r = hand(STOPPED)
+    r.stopped('all', 'c', 0)
+    expect(r.at).toEqual({ group: 1, row: 0 })
+    const s = hand(STOPPED)
+    s.stopped('all', 'gone', 0)
+    expect(s.at).toEqual({ group: 1, row: 0 })
+  })
+
+  it('opens on the first group when its own is not in the guide, and not at all with no groups', () => {
+    const r = hand(STOPPED)
+    r.stopped('twitch-live', 'twitch:vio', 0)
+    expect(r.at).toEqual({ group: 0, row: 0 })
+    const none = hand({ ...STOPPED, groups: [] })
+    none.stopped('all', 'b', 0)
+    expect(none.state.guide).toBeNull()
+    expect(none.effects).toEqual([])
+  })
+
+  it('leaves a flip that waits alone, and a guide that is already open', () => {
+    const r = hand(STOPPED)
+    r.press('ArrowDown', 0)
+    r.stopped('all', 'b', 100)
+    expect(r.state.guide).toBeNull()
+    expect(r.state.pending).not.toBeNull()
+    const open = hand(STOPPED)
+    open.press('Enter', 0)
+    const before = open.at
+    open.stopped('all', 'b', 100)
+    expect(open.at).toEqual(before)
+    expect(open.state.stopGuide).toBe(false)
+  })
+
+  it('takes the place of the player bar or the share card', () => {
+    const bar = hand({ ...CTX, seekable: true })
+    bar.press('Enter', 0)
+    expect(bar.state.bar).not.toBeNull()
+    bar.stopped('all', 'b', 100, { ...STOPPED, seekable: false })
+    expect(bar.state.bar).toBeNull()
+    expect(bar.state.guide).not.toBeNull()
+    const card = hand(STOPPED)
+    card.press('ArrowRight', 0)
+    expect(card.state.card).not.toBeNull()
+    card.stopped('all', 'b', 100)
+    expect(card.state.card).toBeNull()
+    expect(card.state.guide).not.toBeNull()
+  })
+
+  it('stays open while nothing plays, and closes after 15 s once something does', () => {
+    const r = hand(STOPPED)
+    r.stopped('all', 'b', 0)
+    r.tick(60_000)
+    expect(r.state.guide).not.toBeNull()
+    r.tick(60_250, CTX)
+    expect(r.state.guide).toBeNull()
+    expect(r.state.stopGuide).toBe(false)
+  })
+
+  it('a guide opened with OK still closes after 15 s while something plays', () => {
+    const r = hand()
+    r.press('Enter', 0)
+    r.tick(15_000)
+    expect(r.state.guide).toBeNull()
+  })
+
+  it('Back closes it', () => {
+    const r = hand(STOPPED)
+    r.stopped('all', 'b', 0)
+    r.press('BrowserBack', 100)
+    expect(r.state.guide).toBeNull()
+    expect(r.state.stopGuide).toBe(false)
+    expect(r.of('backHint')).toHaveLength(0)
+  })
+
+  it('a raid hop closes the guide a stop opened, as a computer’s tune clears a flip, the card and the bar', () => {
+    const r = hand(STOPPED)
+    r.stopped('all', 'b', 0)
+    r.press('ArrowDown', 100)
+    r.hopped(200)
+    expect(r.state.guide).toBeNull()
+    expect(r.state.stopGuide).toBe(false)
+    expect(r.state.pending).toBeNull()
+  })
+
+  it('a raid hop leaves a guide the viewer opened', () => {
+    const r = hand()
+    r.press('Enter', 0)
+    r.hopped(100)
+    expect(r.state.guide).not.toBeNull()
+  })
+})
+
+describe('guideAfterStop', () => {
+  it('is null with no groups', () => {
+    expect(guideAfterStop([], 'all', 'a')).toBeNull()
+  })
+
+  it('stands on the row after the stopped channel in the group with its key', () => {
+    expect(guideAfterStop(GROUPS, 'favorites', 'a')).toEqual({ key: 'favorites', id: 'b', group: 0, row: 1 })
   })
 })
