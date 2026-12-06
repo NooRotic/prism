@@ -68,7 +68,8 @@ leaving by accident or never; an address on screen or in a log; breaking pages f
 - The remote feeling sticky. Changing channel within Twitch uses one player (keys wait under 25 ms). A switch into Twitch
   from another kind starts a new player, and keys may wait up to 0.9 s once while it starts: accepted.
 - A muted TV because a player "tried muted first" (the site's Twitch player does this after 3 s; the TV never does).
-- A token or a viewer account reaching the TV. The TV gets names and ids only.
+- A token or a viewer account reaching the TV. The TV gets names and ids only. **Reversed 2026-12-03** by the owner's pick in
+  `2026-12-03-tv-twitch-sign-in-design.md`: a TV whose caps accept it gets the computer's Twitch token, for Twitch Live and raids.
 - The cast view becoming a second site that behaves differently from the pages it lists.
 
 ## What the lab measured (Gen 5, 2026-11-28 / 29)

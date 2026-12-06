@@ -64,9 +64,11 @@ export interface RemoteState {
   card: { at: number } | null
   /** The player bar of a recording or video, and when its last key came. */
   bar: { at: number } | null
+  /** The open guide is the one a stopped picture opened: a raid hop closes it. False whenever the guide is closed. */
+  stopGuide: boolean
 }
 
-export const REMOTE_START: RemoteState = { guide: null, pending: null, lastKey: null, lastStepAt: -Infinity, backArmedAt: null, lastInputAt: 0, down: [], card: null, bar: null }
+export const REMOTE_START: RemoteState = { guide: null, pending: null, lastKey: null, lastStepAt: -Infinity, backArmedAt: null, lastInputAt: 0, down: [], card: null, bar: null, stopGuide: false }
 
 export type RemoteEvent =
   | { type: 'keydown' | 'keyup'; key: string }
@@ -75,6 +77,10 @@ export type RemoteEvent =
   | { type: 'tick' }
   /** The computer tuned the TV: a flip that was waiting is out of date. */
   | { type: 'taken' }
+  /** A picture that was on stopped for good (failed or ended): the guide opens on its group, on the channel after it. */
+  | { type: 'stopped'; groupKey: string; stoppedId: string | null }
+  /** The TV followed a raid: as taken, and the guide a stop opened closes. */
+  | { type: 'hopped' }
 
 export type RemoteEffect =
   | { type: 'tune'; entry: TvEntry }
@@ -109,6 +115,18 @@ export function resolveGuide(guide: GuidePosition, groups: GuideGroup[]): GuideP
 
 const rowOf = (group: GuideGroup, id: string | null): number => Math.max(0, group.entries.findIndex((entry) => entry.id === id))
 
+/**
+ * Where the guide opens after a stop: in the group with this key (the first group when there is none), on the row after the
+ * stopped channel, going round; on the first row when the stopped channel has left the group. Null with no groups.
+ */
+export function guideAfterStop(groups: GuideGroup[], groupKey: string, stoppedId: string | null): GuidePosition | null {
+  if (groups.length === 0) return null
+  const group = Math.max(0, groups.findIndex((g) => g.key === groupKey))
+  const { entries } = groups[group]
+  const at = entries.findIndex((entry) => entry.id === stoppedId)
+  return place(groups, group, at === -1 ? 0 : (at + 1) % entries.length)
+}
+
 /** The first group that holds the playing channel, standing on it; otherwise the first group's first row. */
 function openGuide(ctx: RemoteContext): GuidePosition {
   const group = Math.max(0, ctx.groups.findIndex((g) => g.entries.some((entry) => entry.id === ctx.playingId)))
@@ -120,17 +138,38 @@ export function remote(previous: RemoteState, event: RemoteEvent, now: number, c
   // The bar belongs to a recording or a video: anything else playing now takes it away.
   if (state.bar && !ctx.seekable) state.bar = null
   const effects: RemoteEffect[] = []
-  const done = (claimed: boolean): RemoteResult => ({ state, effects, claimed })
+  const done = (claimed: boolean): RemoteResult => {
+    if (!state.guide) state.stopGuide = false
+    return { state, effects, claimed }
+  }
 
-  if (event.type === 'taken') {
+  if (event.type === 'taken' || event.type === 'hopped') {
     state.pending = null
     state.card = null
     state.bar = null
+    if (event.type === 'hopped' && state.stopGuide) state.guide = null
+    return done(false)
+  }
+
+  if (event.type === 'stopped') {
+    // A flip that waits is the viewer already moving on; an open guide is already there.
+    if (state.pending || state.guide) return done(false)
+    const guide = guideAfterStop(ctx.groups, event.groupKey, event.stoppedId)
+    if (!guide) return done(false)
+    state.card = null
+    state.bar = null
+    state.guide = guide
+    state.stopGuide = true
+    // Its 15 s count starts now: a stop the tuner finds in its own tick is followed in the same task by that tick, whose
+    // context still says the picture plays, so a guide counted from the last key would close before it ever drew.
+    state.lastInputAt = now
+    effects.push({ type: 'refreshList' })
     return done(false)
   }
 
   if (event.type === 'tick') {
-    if (state.guide && now - state.lastInputAt >= GUIDE_CLOSES_MS) state.guide = null
+    // While nothing plays the guide stays: the screen is never left empty (a stop opened it, or the viewer did).
+    if (state.guide && !ctx.retry && now - state.lastInputAt >= GUIDE_CLOSES_MS) state.guide = null
     if (state.card && now - state.card.at >= CARD_MS) state.card = null
     if (state.bar && now - state.bar.at >= BAR_CLOSES_MS) state.bar = null
     if (state.pending && now - state.pending.at >= TUNE_AFTER_MS) {

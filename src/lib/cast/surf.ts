@@ -65,6 +65,16 @@ export function surfFor(playing: CastChannel | null, list: StreamSnapshot | null
   return { key: streams.key, name: streams.name, entries: streams.streams.map(fromStreamEntry) }
 }
 
+/**
+ * The guide group a channel belongs to: Twitch Live for Twitch (even when Up and Down fell back to the streams), YouTube for
+ * a video, and for a stream the group of what Up and Down go through.
+ */
+export function guideKeyFor(channel: CastChannel, surf: SurfList): string {
+  if (channel.kind === 'twitch' || channel.kind === 'twitch-vod') return 'twitch-live'
+  if (channel.kind === 'youtube') return 'youtube'
+  return surf.key === 'group' ? `group:${surf.name}` : surf.key
+}
+
 /** The channel `by` places on from the current one, round both ends. A current one that is not in the list starts at an end. */
 export function step<T extends { id: string }>(list: T[], currentId: string | null, by: number): T | null {
   if (list.length === 0) return null

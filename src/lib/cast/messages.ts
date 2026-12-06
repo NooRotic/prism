@@ -32,6 +32,9 @@ const TV_UIS: readonly TvUi[] = ['guide', 'bar', 'card']
 export const TV_KINDS: ChannelKind[] = ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube']
 /** Entries per list in a `lists` message: about 20 KB, well under Cast's 64 KB. */
 export const MAX_LIST = 200
+/** The extra messages a TV can say it takes, in its caps; a sender sends one only to a TV that names it. */
+export const TV_ACCEPTS = ['twitch-sign-in'] as const
+export type TvAccept = (typeof TV_ACCEPTS)[number]
 
 /** TV to PRISM: what is on. A phase 1 TV sends only v, type, id, name and state. */
 export interface NowMessage {
@@ -92,10 +95,22 @@ export interface CapsMessage {
   type: 'caps'
   tv: 2
   kinds: ChannelKind[]
+  /** The extra messages this TV takes; a TV that does not say takes none of them. */
+  accepts?: TvAccept[]
+}
+
+/**
+ * PRISM to TV: the computer's Twitch access token, for the TV to keep Twitch Live current by itself; null when the computer
+ * signed out. Sent only to a TV whose caps accept it, and never sent back.
+ */
+export interface TwitchSignInMessage {
+  v: 1
+  type: 'twitch-sign-in'
+  token: string | null
 }
 
 /** Everything the TV accepts from PRISM on the namespace. */
-export type ToTv = ContextMessage | WatchMessage | ListsMessage | KeyMessage | ControlMessage
+export type ToTv = ContextMessage | WatchMessage | ListsMessage | KeyMessage | ControlMessage | TwitchSignInMessage
 
 /** PRISM to TV: the viewer's stars changed. */
 export interface ContextMessage {
@@ -157,6 +172,8 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_FAVORITES = 1000
 const LOGIN_PATTERN = /^[a-z0-9_]{3,25}$/
 const VOD_PATTERN = /^[0-9]{6,12}$/
+/** Twitch's tokens are 30 lowercase letters and digits today; the range leaves room for a change. */
+const TOKEN_PATTERN = /^[A-Za-z0-9]{20,64}$/
 const YOUTUBE_PATTERN = /^[A-Za-z0-9_-]{11}$/
 const MAX_NAME = 100
 /** The only places a Twitch or YouTube picture may come from. */
@@ -351,13 +368,20 @@ export function parseToTv(raw: unknown): ToTv | null {
     const value = numberOrNull(rec.value)
     return rec.action === 'seek' && value !== null ? { v: 1, type: 'control', action: 'seek', value } : null
   }
+  if (rec.type === 'twitch-sign-in') {
+    const { token } = rec
+    return token === null || (typeof token === 'string' && TOKEN_PATTERN.test(token)) ? { v: 1, type: 'twitch-sign-in', token } : null
+  }
   return null
 }
 
 export function parseCaps(raw: unknown): CapsMessage | null {
   const rec = record(raw)
   if (!rec || rec.type !== 'caps' || rec.tv !== 2 || !Array.isArray(rec.kinds)) return null
-  return { v: 1, type: 'caps', tv: 2, kinds: TV_KINDS.filter((kind) => (rec.kinds as unknown[]).includes(kind)) }
+  const kinds = TV_KINDS.filter((kind) => (rec.kinds as unknown[]).includes(kind))
+  if (!Array.isArray(rec.accepts)) return { v: 1, type: 'caps', tv: 2, kinds }
+  const accepts = TV_ACCEPTS.filter((name) => (rec.accepts as unknown[]).includes(name))
+  return { v: 1, type: 'caps', tv: 2, kinds, accepts }
 }
 
 export function parseContext(raw: unknown): ContextMessage | null {

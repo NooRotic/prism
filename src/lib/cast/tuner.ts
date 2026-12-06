@@ -69,7 +69,11 @@ export interface TunerView {
 }
 
 export interface Tuner {
-  tune(channel: CastChannel): void
+  /**
+   * `fresh` stops the player before the load, so it builds a new one: for a Twitch player that may have died when its channel
+   * ended (a raid's hop that never starts), where `setChannel` would go to a dead player.
+   */
+  tune(channel: CastChannel, options?: { fresh?: boolean }): void
   /** A load the sender made: already on its way, only watched. */
   adopt(stream: CastStream): void
   control(action: 'play' | 'pause' | 'seek', value?: number): void
@@ -153,8 +157,13 @@ export function createTuner(engines: Engines, now: () => number): Tuner {
   }
 
   return {
-    tune(channel) {
-      handTo(engineFor(channel.kind))
+    tune(channel, options = {}) {
+      const kind = engineFor(channel.kind)
+      // An embed that stopped moving with no word from its player may be a dead frame (Twitch's own raid-following kills it):
+      // the next pick of that kind builds a new player rather than going to the old one. One that said why (offline) is kept.
+      const dead = kind === live && live !== 'stream' && current.state === 'failed' && current.reason === null
+      handTo(kind)
+      if (options.fresh || dead) engines[live].stop()
       const mine = begin(channel)
       engines[live].load(channel).catch(() => {
         if (mine === tune) setState('failed')

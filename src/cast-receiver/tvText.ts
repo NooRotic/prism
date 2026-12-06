@@ -1,5 +1,6 @@
-import type { ChannelKind, TvState } from '../lib/cast/messages'
+import type { ChannelKind, FailReason, TvState } from '../lib/cast/messages'
 import type { EngineReport } from '../lib/cast/tuner'
+import type { SignInView } from './twitchSignIn'
 
 /** What the debug line is made from. It has no address in it, so the line cannot show one. */
 export interface DebugInput {
@@ -108,3 +109,21 @@ export function qualityLabel(report: EngineReport): string | null {
 
 /** A position or a length: m:ss under an hour, h:mm:ss from one (shared with PRISM's cast panel). */
 export { clockTime } from '../lib/cast/chapters'
+
+/** Why a picture is not on, in a few words, with no hint about the keys; null while one is on or starting. */
+export function stopText(name: string, state: TvState, reason: FailReason | null): string | null {
+  if (state === 'ended') return `${name} has finished`
+  if (state !== 'failed') return null
+  if (reason === 'offline') return `${name} is offline`
+  if (reason === 'not-embeddable') return `${name} can't be played on a TV`
+  return `${name} is not available right now`
+}
+
+/**
+ * Where Twitch Live comes from, for the debug line: nothing on a TV that never got a token. Never the account, never the token.
+ */
+export function signInLine(view: SignInView, source: 'tv' | 'sent', now: number, raids: 'on' | 'off' | 'failing' | null): string | null {
+  if (!view.given) return null
+  const from = source === 'tv' && view.own ? `Twitch Live: TV, ${Math.max(0, Math.round((now - view.own.at) / 1000))} s` : 'Twitch Live: sent'
+  return raids === null ? from : `${from} · raids: ${raids}`
+}

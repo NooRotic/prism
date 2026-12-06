@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { STORAGE_KEYS } from '../../config/storageKeys'
 import { useFollowedChannels } from '../../hooks/useFollowedChannels'
-import { isLogin, isYoutubeId, MAX_LIST, nameOf, safeLogo, type TwitchListEntry, type YoutubeListEntry } from '../../lib/cast/messages'
+import { isYoutubeId, MAX_LIST, nameOf, safeLogo, type TwitchListEntry, type YoutubeListEntry } from '../../lib/cast/messages'
+import { toTwitchLive } from '../../lib/cast/twitchLive'
 import { recordWatched } from '../../lib/catchupStore'
 import type { EnrichedFollow } from '../../lib/followsStore'
-import { sortNewestLiveFirst } from '../../lib/sortLiveFollows'
 import { readQueueSnapshot, type ContextItem } from '../../lib/videoContext'
 import { useCast } from './castContext'
 
@@ -13,15 +13,11 @@ const WATCHED_AFTER_MS = 30_000
 
 /** What the TV surfs for Twitch and YouTube: the viewer's live follows (newest live first) and the saved Catch up queue. */
 export function toLists(follows: EnrichedFollow[], queue: ContextItem[]): { twitchLive: TwitchListEntry[]; youtube: YoutubeListEntry[] } {
-  const twitchLive = sortNewestLiveFirst(follows.filter((follow) => follow.isLive))
-    .map((follow): TwitchListEntry | null => {
-      const login = follow.broadcaster_login.toLowerCase()
-      const name = nameOf(follow.broadcaster_name) ?? login
-      const picture = follow.thumbnailUrl ? follow.thumbnailUrl.replace('{width}', '320').replace('{height}', '180') : null
-      return isLogin(login) ? { login, name, game: nameOf(follow.gameName), logo: safeLogo(picture) } : null
-    })
-    .filter((entry): entry is TwitchListEntry => entry !== null)
-    .slice(0, MAX_LIST)
+  const twitchLive: TwitchListEntry[] = toTwitchLive(
+    follows
+      .filter((follow) => follow.isLive)
+      .map((follow) => ({ login: follow.broadcaster_login, name: follow.broadcaster_name, game: follow.gameName ?? null, thumbnail: follow.thumbnailUrl ?? null, startedAt: follow.startedAt ?? null })),
+  )
   const youtube = queue
     .map((item): YoutubeListEntry | null => {
       const name = nameOf(item.title)

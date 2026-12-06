@@ -495,3 +495,71 @@ describe('the phase 2 messages', () => {
     expect(sender.view().stoppedOn).toBeNull()
   })
 })
+
+describe('the Twitch sign-in', () => {
+  const TOKEN = 'abcdefghij0123456789abcdefghij'
+  const OTHER = 'zyxwvutsrq9876543210zyxwvutsrq'
+  const CAPS = { v: 1, type: 'caps', tv: 2, kinds: ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube'] }
+  const ACCEPTS = { ...CAPS, accepts: ['twitch-sign-in'] }
+  const signIns = () => fake.sendMessage.mock.calls.filter(([namespace, data]) => namespace === CAST_NAMESPACE && (data as { type: string }).type === 'twitch-sign-in').map(([, data]) => (data as { token: string | null }).token)
+
+  it('goes once to a TV that accepts it, even when its caps come twice', async () => {
+    const sender = await connected()
+    sender.signIn(TOKEN)
+    expect(signIns()).toEqual([])
+    fake.message(ACCEPTS)
+    fake.message(ACCEPTS)
+    expect(signIns()).toEqual([TOKEN])
+  })
+
+  it('never goes to a TV that does not say it takes it', async () => {
+    const sender = await connected()
+    sender.signIn(TOKEN)
+    fake.message(CAPS)
+    expect(signIns()).toEqual([])
+  })
+
+  it('goes again with a new token, not with the same one', async () => {
+    const sender = await connected()
+    fake.message(ACCEPTS)
+    sender.signIn(TOKEN)
+    sender.signIn(TOKEN)
+    sender.signIn(OTHER)
+    expect(signIns()).toEqual([TOKEN, OTHER])
+  })
+
+  it('takes it back on a sign-out, only after it was sent on this connection', async () => {
+    const sender = await connected()
+    fake.message(ACCEPTS)
+    sender.signIn(null)
+    expect(signIns()).toEqual([])
+    sender.signIn(TOKEN)
+    sender.signIn(null)
+    sender.signIn(null)
+    expect(signIns()).toEqual([TOKEN, null])
+  })
+
+  it('sends nothing from a page signed out when it connects', async () => {
+    const sender = await connected()
+    sender.signIn(null)
+    fake.message(ACCEPTS)
+    expect(signIns()).toEqual([])
+  })
+
+  it('goes again on each connection, a resumed one too', async () => {
+    const sender = await connected()
+    sender.signIn(TOKEN)
+    fake.message(ACCEPTS)
+    fake.sessionEnded()
+    fake.sessionResumed('Living room')
+    fake.message(ACCEPTS)
+    expect(signIns()).toEqual([TOKEN, TOKEN])
+  })
+
+  it('sends nothing while not connected', () => {
+    const sender = ready()
+    sender.signIn(TOKEN)
+    sender.signIn(null)
+    expect(fake.sendMessage).not.toHaveBeenCalled()
+  })
+})

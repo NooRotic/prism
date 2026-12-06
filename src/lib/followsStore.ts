@@ -4,10 +4,11 @@ import {
   SessionExpiredError,
 } from './twitchApi'
 import { logger } from './logger'
+import { LIVE_REFRESH_MS } from './cast/twitchLive'
 import type { TwitchFollowedChannel, TwitchStream } from '../types/twitch'
 
-/** How often who-is-live is re-read while the app is open and visible. */
-export const LIVE_REFRESH_MS = 60_000
+/** How often who-is-live is re-read while the app is open and visible: kept in `cast/twitchLive.ts`, which the TV shares. */
+export { LIVE_REFRESH_MS }
 /** How often the follow list itself is reloaded; it changes far less often. */
 export const FOLLOWS_REFRESH_MS = 5 * 60_000
 /** Returning to the tab refreshes at once if the data is older than this. */
