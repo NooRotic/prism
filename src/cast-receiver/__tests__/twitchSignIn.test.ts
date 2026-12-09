@@ -1,9 +1,12 @@
-import { CHECK_EVERY_MS, createTwitchSignIn, twitchLiveFrom, type FetchFn, type SignInView, type TwitchSignIn } from '../twitchSignIn'
+import { LIVE_REFRESH_MS } from '../../lib/cast/twitchLive'
+import { CHECK_EVERY_MS, createTwitchSignIn, hasWarning, twitchLiveFrom, type FetchFn, type SignInView, type TwitchSignIn } from '../twitchSignIn'
 
 const T1 = 'a1'.repeat(15)
 const T2 = 'b2'.repeat(15)
 const VALIDATE = 'https://id.twitch.tv/oauth2/validate'
 const FOLLOWED = 'https://api.twitch.tv/helix/streams/followed'
+const CHANNELS = 'https://api.twitch.tv/helix/channels'
+const USERS = 'https://api.twitch.tv/helix/users'
 
 interface Answer {
   status: number
@@ -23,6 +26,9 @@ const stream = (login: string, startedAt = '2026-12-03T10:00:00Z') => ({
   thumbnail_url: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${login}-{width}x{height}.jpg`,
   started_at: startedAt,
 })
+/** A row of Get Channel Information: its labels are what make a content warning. */
+const channel = (login: string, labels: unknown = []) => ({ broadcaster_id: `id_${login}`, broadcaster_login: login, broadcaster_name: login.toUpperCase(), content_classification_labels: labels })
+const channelsAnswer = (...rows: unknown[]): Answer => ({ status: 200, body: { data: rows } })
 const live = (logins: string[], cursor?: string): Answer => ({ status: 200, body: { data: logins.map((login) => stream(login)), pagination: cursor ? { cursor } : {} } })
 
 /** A held answer, given later with `give`. */
@@ -37,12 +43,15 @@ function held() {
 let calls: { url: string; init: RequestInit; at: number }[]
 let validates: Queued[]
 let followed: Queued[]
+let channels: Queued[]
+let users: Queued[]
 let others: Queued[]
 let fetchFn: FetchFn & ReturnType<typeof vi.fn>
 let signIn: TwitchSignIn
 
 const flush = () => vi.advanceTimersByTimeAsync(0)
 const followedCalls = () => calls.filter((call) => call.url.startsWith(FOLLOWED))
+const channelCalls = () => calls.filter((call) => call.url.startsWith(CHANNELS))
 const headersOf = (call: { init: RequestInit }) => call.init.headers as Record<string, string>
 
 beforeEach(() => {
@@ -51,11 +60,14 @@ beforeEach(() => {
   calls = []
   validates = []
   followed = []
+  channels = []
+  users = []
   others = []
   fetchFn = vi.fn(async (url: string, init: RequestInit = {}) => {
     calls.push({ url, init, at: Date.now() })
-    const queue = url.startsWith(VALIDATE) ? validates : url.startsWith(FOLLOWED) ? followed : others
-    const next = queue.shift() ?? (url.startsWith(VALIDATE) ? good() : url.startsWith(FOLLOWED) ? live([]) : { status: 204 })
+    const queue = url.startsWith(VALIDATE) ? validates : url.startsWith(FOLLOWED) ? followed : url.startsWith(CHANNELS) ? channels : url.startsWith(USERS) ? users : others
+    const fallback = url.startsWith(VALIDATE) ? good() : url.startsWith(FOLLOWED) ? live([]) : url.startsWith(CHANNELS) || url.startsWith(USERS) ? channelsAnswer() : { status: 204 }
+    const next = queue.shift() ?? fallback
     if (next instanceof Error) throw next
     const answer = await next
     return {
@@ -382,6 +394,111 @@ describe('when it goes wrong', () => {
   })
 })
 
+describe('content warnings', () => {
+  it('after a good fetch, looks up the live channels’ labels, 100 ids a call', async () => {
+    const many = Array.from({ length: 150 }, (_, i) => `c${i}`)
+    followed.push(live(many.slice(0, 100), 'next'), live(many.slice(100)))
+    signIn.give(T1, 's1')
+    await flush()
+    const lookups = channelCalls()
+    expect(lookups).toHaveLength(2)
+    expect(new URL(lookups[0].url).searchParams.getAll('broadcaster_id')).toEqual(many.slice(0, 100).map((login) => `id_${login}`))
+    expect(new URL(lookups[1].url).searchParams.getAll('broadcaster_id')).toEqual(many.slice(100).map((login) => `id_${login}`))
+    expect(headersOf(lookups[0])).toEqual({ Authorization: `Bearer ${T1}`, 'Client-Id': 'CID' })
+  })
+
+  it('marks a channel with any label, and not one without', async () => {
+    followed.push(live(['vio', 'denims']))
+    channels.push(channelsAnswer(channel('vio', ['Gambling']), channel('denims')))
+    signIn.give(T1, 's1')
+    await flush()
+    const view = signIn.view()
+    expect(hasWarning(view, 'vio')).toBe(true)
+    expect(hasWarning(view, 'VIO')).toBe(true)
+    expect(hasWarning(view, 'denims')).toBe(false)
+    expect(hasWarning(view, 'nobody')).toBe(false)
+    expect(view.warnings.get('denims')).toEqual({ warned: false, at: Date.now() })
+  })
+
+  it('makes no lookup when nobody is live', async () => {
+    signIn.give(T1, 's1')
+    await flush()
+    expect(followedCalls()).toHaveLength(1)
+    expect(channelCalls()).toHaveLength(0)
+  })
+
+  it('a failed lookup keeps the answers it had', async () => {
+    followed.push(live(['vio']), live(['vio']))
+    channels.push(channelsAnswer(channel('vio', ['Gambling'])), { status: 500 })
+    signIn.give(T1, 's1')
+    await flush()
+    await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MS)
+    expect(channelCalls()).toHaveLength(2)
+    expect(hasWarning(signIn.view(), 'vio')).toBe(true)
+  })
+
+  it('a 401 on the lookup drops the sign-in, as any call does', async () => {
+    followed.push(live(['vio']))
+    channels.push({ status: 401 })
+    signIn.give(T1, 's1')
+    await flush()
+    expect(signIn.view().signedIn).toBe(false)
+  })
+
+  it('a sign-out empties them', async () => {
+    followed.push(live(['vio']))
+    channels.push(channelsAnswer(channel('vio', ['Gambling'])))
+    signIn.give(T1, 's1')
+    await flush()
+    expect(hasWarning(signIn.view(), 'vio')).toBe(true)
+    signIn.give(null, 's1')
+    expect(signIn.view().warnings.size).toBe(0)
+  })
+
+  it('another account starts with none of the last one’s', async () => {
+    const later = held()
+    followed.push(live(['vio']), live(['denims']))
+    channels.push(channelsAnswer(channel('vio', ['Gambling'])), later.promise)
+    signIn.give(T1, 's1')
+    await flush()
+    validates.push(good('U2'))
+    signIn.give(T2, 's2')
+    await flush()
+    expect(signIn.view().user).toBe('U2')
+    expect(signIn.view().warnings.size).toBe(0)
+    later.give(channelsAnswer(channel('denims', ['Gambling'])))
+    await flush()
+    expect(hasWarning(signIn.view(), 'denims')).toBe(true)
+    expect(hasWarning(signIn.view(), 'vio')).toBe(false)
+  })
+
+  it('an answer that comes after the account changed is not kept', async () => {
+    const slow = held()
+    followed.push(live(['vio']), live([]))
+    channels.push(slow.promise)
+    signIn.give(T1, 's1')
+    await flush()
+    validates.push(good('U2'))
+    signIn.give(T2, 's2')
+    await flush()
+    slow.give(channelsAnswer(channel('vio', ['Gambling'])))
+    await flush()
+    expect(signIn.view().user).toBe('U2')
+    expect(hasWarning(signIn.view(), 'vio')).toBe(false)
+  })
+
+  it('leaves out rows it cannot read, and never throws on them', async () => {
+    followed.push(live(['x', 'y', 'z']))
+    channels.push(channelsAnswer(null, 'row', { broadcaster_login: 'x' }, { broadcaster_login: 'y', content_classification_labels: 'Gambling' }, channel('z', ['Gambling'])))
+    signIn.give(T1, 's1')
+    await flush()
+    const view = signIn.view()
+    expect(hasWarning(view, 'x')).toBe(false)
+    expect(hasWarning(view, 'y')).toBe(false)
+    expect(hasWarning(view, 'z')).toBe(true)
+  })
+})
+
 describe('helix', () => {
   it('is signed for, with a JSON body on POST', async () => {
     signIn.give(T1, 's1')
@@ -400,7 +517,8 @@ describe('helix', () => {
     expect(await signIn.helix('/users?login=vio')).toEqual({ status: 0, body: null })
     signIn.give(T1, 's1')
     await flush()
-    others.push({ status: 204 }, { status: 401 })
+    others.push({ status: 204 })
+    users.push({ status: 401 })
     expect(await signIn.helix('/eventsub/subscriptions?id=x', { method: 'DELETE' })).toEqual({ status: 204, body: null })
     await signIn.helix('/users?login=vio')
     expect(signIn.view().signedIn).toBe(false)
@@ -410,7 +528,7 @@ describe('helix', () => {
 describe('twitchLiveFrom', () => {
   const A = [{ login: 'vio', name: 'vio', game: null, logo: null }]
   const B = [{ login: 'cleo', name: 'cleo', game: null, logo: null }]
-  const view = (more: Partial<SignInView>): SignInView => ({ given: true, signedIn: false, user: null, own: null, failing: false, ids: new Map(), ...more })
+  const view = (more: Partial<SignInView>): SignInView => ({ given: true, signedIn: false, user: null, own: null, failing: false, ids: new Map(), warnings: new Map(), ...more })
 
   it('is the computer’s list on a TV that never took a token', () => {
     expect(twitchLiveFrom(view({ given: false }), { entries: B, at: 1 })).toBe(B)

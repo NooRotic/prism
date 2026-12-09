@@ -23,6 +23,10 @@ export const CHECK_EVERY_MS = 3_600_000
 export const CALL_TIMEOUT_MS = 15_000
 /** A token whose check could not be read is checked again after these waits, the last repeating (spec rule 8). */
 const RECHECK_MS = [5_000, 15_000, 60_000]
+/** Get Channel Information takes this many ids a call. */
+const CHANNELS_PER_CALL = 100
+/** A channel looked up on its own is asked about again only after this long (content-warning spec, "held for 10 minutes"). */
+export const WARNING_HOLD_MS = 600_000
 
 /** What the module needs of `fetch`: the page's own, taken before anyone else's script could replace it. */
 export type FetchFn = (url: string, init?: RequestInit) => Promise<{ status: number; json(): Promise<unknown> }>
@@ -39,6 +43,18 @@ export interface SignInView {
   failing: boolean
   /** login -> Twitch user id, from the TV's own rows (for raids). */
   ids: ReadonlyMap<string, string>
+  /**
+   * login (lowercase) -> whether the channel carries a content warning, from Twitch's labels (spec
+   * 2026-12-06-tv-twitch-content-warning-design.md): the live list's channels after every fetch. Emptied by a drop or another account.
+   */
+  warnings: ReadonlyMap<string, Warning>
+}
+
+/** A channel with any of Twitch's content classification labels asks the viewer to accept a warning first. */
+export interface Warning {
+  warned: boolean
+  /** When Twitch said so. */
+  at: number
 }
 
 export interface HelixAnswer {
@@ -69,13 +85,32 @@ interface InUse {
 
 type Check = { kind: 'good'; clientId: string; userId: string; expiresAt: number | null } | { kind: 'refused' } | { kind: 'unknown' }
 
-const NOT_SIGNED_IN: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map() }
+const NOT_SIGNED_IN: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map(), warnings: new Map() }
 /** One empty list, so a TV with no Twitch list at all keeps the same one from render to render. */
 const NO_ENTRIES: TwitchListEntry[] = []
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 const sameEntries = (a: TwitchListEntry[], b: TwitchListEntry[]): boolean => a.length === b.length && JSON.stringify(a) === JSON.stringify(b)
+
+/** Whether Twitch said this channel has a content warning; false when it has not been asked, or said no. */
+export function hasWarning(view: SignInView, login: string): boolean {
+  return view.warnings.get(login.toLowerCase())?.warned === true
+}
+
+/** The answers in a Get Channel Information reply, by login; null when the reply is not one. Unreadable rows are left out. */
+function warningsIn(answer: HelixAnswer, at: number): Map<string, Warning> | null {
+  if (answer.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.data)) return null
+  const found = new Map<string, Warning>()
+  for (const row of answer.body.data) {
+    if (!isRecord(row)) continue
+    const login = text(row.broadcaster_login)
+    if (login === null) continue
+    const labels = row.content_classification_labels
+    found.set(login.toLowerCase(), { warned: Array.isArray(labels) && labels.length > 0, at })
+  }
+  return found
+}
 
 /** What Twitch Live shows (spec rule 6): the TV's own while its fetch works, else the newer of its own and the computer's. */
 export function twitchLiveFrom(view: SignInView, sent: { entries: TwitchListEntry[]; at: number } | null): TwitchListEntry[] {
@@ -163,7 +198,7 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     inUse = null
     fetchingFor = null
     stopTimers()
-    set({ signedIn: false, failing: false, user: null })
+    set({ signedIn: false, failing: false, user: null, warnings: new Map() })
   }
 
   function take(next: InUse): void {
@@ -173,7 +208,7 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     const fresh = ownUser === next.userId && !current.failing && now() - lastFetchAt <= EARLY_FLOOR_MS
     if (ownUser !== next.userId) {
       ownUser = next.userId
-      set({ own: null, ids: new Map() })
+      set({ own: null, ids: new Map(), warnings: new Map() })
     }
     set({ signedIn: true, failing: false, user: next.userId })
     checkTimer = setInterval(() => void hourly(), CHECK_EVERY_MS)
@@ -242,6 +277,35 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     const entries = toTwitchLive(rows)
     const kept = current.own && sameEntries(current.own.entries, entries) ? current.own.entries : entries
     set({ own: { entries: kept, at: now() }, ids, failing: false })
+    void labelsFor(mine, ids)
+  }
+
+  /** A signed Helix call for this token: status 0 when the network failed; a 401 drops the sign-in, if it is still the one in use. */
+  async function signed(mine: InUse, path: string, init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown } = {}): Promise<HelixAnswer> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${mine.token}`, 'Client-Id': mine.clientId }
+    if (init.body !== undefined) headers['Content-Type'] = 'application/json'
+    const answer = await call(`${HELIX}${path}`, { method: init.method ?? 'GET', headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) })
+    if (answer === null) return { status: 0, body: null }
+    if (answer.status === 401 && inUse === mine) drop()
+    return answer
+  }
+
+  /** Which live channels carry a content warning, 100 a call. Any call that fails keeps the answers there were (no flicker). */
+  async function labelsFor(mine: InUse, ids: ReadonlyMap<string, string>): Promise<void> {
+    const all = [...new Set(ids.values())]
+    const found = new Map<string, Warning>()
+    for (let start = 0; start < all.length; start += CHANNELS_PER_CALL) {
+      const query = all
+        .slice(start, start + CHANNELS_PER_CALL)
+        .map((id) => `broadcaster_id=${encodeURIComponent(id)}`)
+        .join('&')
+      const answer = await signed(mine, `/channels?${query}`)
+      if (disposed || inUse !== mine) return
+      const rows = warningsIn(answer, now())
+      if (rows === null) return
+      for (const [login, warning] of rows) found.set(login, warning)
+    }
+    if (found.size > 0) set({ warnings: new Map([...current.warnings, ...found]) })
   }
 
   return {
@@ -290,12 +354,7 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     async helix(path, init = {}) {
       const mine = inUse
       if (!mine || !path.startsWith('/')) return { status: 0, body: null }
-      const headers: Record<string, string> = { Authorization: `Bearer ${mine.token}`, 'Client-Id': mine.clientId }
-      if (init.body !== undefined) headers['Content-Type'] = 'application/json'
-      const answer = await call(`${HELIX}${path}`, { method: init.method ?? 'GET', headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) })
-      if (answer === null) return { status: 0, body: null }
-      if (answer.status === 401 && inUse === mine) drop()
-      return answer
+      return signed(mine, path, init)
     },
     view: () => current,
     subscribe(listener) {

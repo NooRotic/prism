@@ -111,7 +111,7 @@ describe('the words for a stopped picture', () => {
 })
 
 describe('the sign-in line', () => {
-  const view = { given: true, signedIn: true, user: '1', own: { entries: [], at: 100_000 }, failing: false, ids: new Map<string, string>() }
+  const view = { given: true, signedIn: true, user: '1', own: { entries: [], at: 100_000 }, failing: false, ids: new Map<string, string>(), warnings: new Map() }
 
   it('says nothing on a TV that never got a token', () => {
     expect(signInLine({ ...view, given: false }, 'sent', 140_000, null)).toBeNull()
