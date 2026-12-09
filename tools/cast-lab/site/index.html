@@ -38,7 +38,7 @@
 <div id="stage"></div>
 <div id="now">
   <div id="arm">Starting…</div>
-  <div id="help">◀ ▶ next test · OK sound + play · ▲ take the keys back · ▼ report now · Back twice to leave · test 7: ▲ ▼ channel, OK banner</div>
+  <div id="help">◀ ▶ next test · OK sound + play · ▲ take the keys back · ▼ report now · Back twice to leave · test 7: ▲ ▼ channel, OK banner · test 9: OK gives the keys to Twitch</div>
   <div id="lastkey"></div>
 </div>
 <div id="panel"><h1>PRISM lab</h1><ol id="log"></ol></div>
@@ -46,8 +46,10 @@
 (function () {
   var NS = 'urn:x-cast:tv.nooroticx.prism.lab'
   var HOST = location.hostname
-  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear', 'twitch-above', 'twitch-surf', 'twitch-prism']
-  var LABEL = { 'twitch-prism': 'Twitch inside a PRISM-like page', 'twitch-sdk': 'Twitch, Embed SDK','twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-above': 'Twitch, Embed SDK, player above Cast touch layer', 'twitch-surf': 'Twitch, full screen, ▲ ▼ change channel on one player', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
+  var ARMS = ['twitch-sdk', 'twitch-iframe', 'youtube-live', 'youtube-video', 'twitch-clear', 'twitch-above', 'twitch-surf', 'twitch-prism', 'twitch-gate']
+  // How long test 9 leaves the keys with Twitch's frame before the page takes them back, so the TV is never left without them.
+  var GATE_KEYS_MS = 45000
+  var LABEL = { 'twitch-gate': 'Twitch, content warning: OK gives the keys to the player', 'twitch-prism': 'Twitch inside a PRISM-like page', 'twitch-sdk': 'Twitch, Embed SDK','twitch-clear': 'Twitch, Embed SDK, Cast touch layer hidden', 'twitch-above': 'Twitch, Embed SDK, player above Cast touch layer', 'twitch-surf': 'Twitch, full screen, ▲ ▼ change channel on one player', 'twitch-iframe': 'Twitch, plain player iframe', 'youtube-live': 'YouTube, live video', 'youtube-video': 'YouTube, ordinary video' }
   var YT_STATE = { '-1': 'unstarted', 0: 'ended', 1: 'PLAYING', 2: 'paused', 3: 'buffering', 5: 'cued' }
   var YT_ERR = { 2: 'bad id', 5: 'HTML5 player error', 100: 'not found or private', 101: 'embedding not allowed', 150: 'embedding not allowed', 153: 'no referrer / player config' }
   var query = new URLSearchParams(location.search)
@@ -272,7 +274,7 @@
     }
     log('arm', '▶ ' + LABEL[arm] + (arm.indexOf('twitch') === 0 ? ' · ' + settings.channel : ' · ' + (arm === 'youtube-live' ? settings.live : settings.video)))
 
-    if (arm === 'twitch-sdk' || arm === 'twitch-clear' || arm === 'twitch-above' || arm === 'twitch-surf' || arm === 'twitch-prism') {
+    if (arm === 'twitch-sdk' || arm === 'twitch-clear' || arm === 'twitch-above' || arm === 'twitch-surf' || arm === 'twitch-prism' || arm === 'twitch-gate') {
       if (arm === 'twitch-clear') touchLayer(true)
       if (arm === 'twitch-prism') {
         prismLayer(box)
@@ -280,10 +282,16 @@
         log('info', 'channels: ' + me.surf.list.join(', ') + (settings.vod ? ' · VOD ' + settings.vod : '') + ' · ▲ ▼ change channel; sizes change by themselves every 10 s; press play / pause once')
       }
       // touch-controls is position fixed, z-index 1000000, in the page's root stacking context: a higher z wins.
-      if (arm === 'twitch-above' || arm === 'twitch-surf') {
-        if (arm === 'twitch-surf') stage.classList.add('full')
+      if (arm === 'twitch-above' || arm === 'twitch-surf' || arm === 'twitch-gate') {
+        if (arm === 'twitch-surf' || arm === 'twitch-gate') stage.classList.add('full')
         stage.style.zIndex = '2147483647'
-        log('info', 'player raised above the touch layer' + (arm === 'twitch-surf' ? ', full screen' : '') + ' · now on top of the player: ' + topAt() + ' · focus ' + focusName())
+        log('info', 'player raised above the touch layer' + (arm !== 'twitch-above' ? ', full screen' : '') + ' · now on top of the player: ' + topAt() + ' · focus ' + focusName())
+      }
+      if (arm === 'twitch-gate') {
+        // Test 9 (content-warning spec, "After this ships"): a channel with a content warning shows Twitch's own screen in the
+        // frame. OK hands the keys to that frame; then: do OK and the arrows reach "Start watching", does Back come back?
+        me.gate = { box: box, handed: false }
+        log('info', 'Pick a channel with a content warning. OK gives the keys to the player (the page takes them back ' + (GATE_KEYS_MS / 1000) + ' s later); watch for VIDEO_PLAY after you accept')
       }
       if (arm === 'twitch-surf') {
         me.surf = { list: settings.channels.slice(), i: 0, n: 0, pending: null }
@@ -468,6 +476,21 @@
       me.timers.push(setTimeout(function () { sample('2.5 s after play()') }, 2500))
     }, 7600))
   }
+  // Test 9: the keys go to Twitch's frame. Every key the page still sees after this is logged as usual: that it came here is the finding.
+  function handKeysToPlayer(me) {
+    var frame = me.gate.box.querySelector('iframe')
+    if (!frame) { log('warn', 'no player frame yet'); return }
+    var before = focusName()
+    frame.focus()
+    me.gate.handed = true
+    log('info', 'OK: focus ' + before + ' -> ' + focusName() + ', doc focus ' + document.hasFocus() + ' · the remote now talks to Twitch: OK / arrows on its button')
+    me.timers.push(setTimeout(function () {
+      if (me !== current) return
+      me.gate.handed = false
+      log('info', (GATE_KEYS_MS / 1000) + ' s after OK: the page takes the keys back')
+      takeKeysBack()
+    }, GATE_KEYS_MS))
+  }
   function takeKeysBack() {
     var before = focusName()
     if (document.activeElement && document.activeElement.tagName === 'IFRAME') document.activeElement.blur()
@@ -508,7 +531,7 @@
       var surfing = !!(current && current.surf)
       if (e.key === 'ArrowRight') run(ARMS[(armIndex + 1) % ARMS.length])
       else if (e.key === 'ArrowLeft') run(ARMS[(armIndex + ARMS.length - 1) % ARMS.length])
-      else if (e.key === 'Enter') { if (surfing) bannerTest(); else soundAndPlay() }
+      else if (e.key === 'Enter') { if (current && current.gate) { if (current.gate.handed) log('warn', 'OK reached the page, not Twitch, after the keys were handed over'); else handKeysToPlayer(current) } else if (surfing) bannerTest(); else soundAndPlay() }
       else if (e.key === 'ArrowUp') { if (surfing) surf(1, e); else takeKeysBack() }
       else if (e.key === 'ArrowDown') { if (surfing) surf(-1, e); else report('asked') }
       else handled = false
@@ -528,6 +551,8 @@
   }, 1000)
   // The page losing the focus to a frame shows up as a window blur.
   window.addEventListener('blur', function () { setTimeout(function () { log('warn', 'window blur: focus is now ' + focusName()) }, 0) })
+  // And the page getting it back (test 9: did Back, or anything else, return the keys?).
+  window.addEventListener('focus', function () { log('info', 'window focus: the page has the keys again · focus ' + focusName()) })
   window.addEventListener('focus', function () { log('info', 'window focus') })
   var lastFocus = focusName()
   setInterval(function () { var f = focusName(); if (f !== lastFocus) { log('info', 'focus ' + lastFocus + ' -> ' + f); lastFocus = f } }, 500)
