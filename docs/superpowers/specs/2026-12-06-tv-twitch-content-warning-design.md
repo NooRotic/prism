@@ -48,6 +48,25 @@ it is left out.
    warning…". It is cheap, but it cannot tell the warning screen from a slow start, so it would say this on slow channels
    too.
 
+## Ideas weighed for getting past the warning (owner, 2026-12-09)
+
+- **Accept it on the computer or phone, then retune the TV.** The idea: the TV finds a warned channel, a PRISM window
+  opens that streamer's Twitch player with a note explaining the warning, the viewer accepts there, and the TV tunes the
+  channel again. It fails at the last step wherever Twitch keeps the consent:
+  - If Twitch keeps it in the browser, it is in the computer's browser. The TV's Twitch player has its own storage on the
+    device, which is walled off for its site, and no other device can write to it.
+  - If Twitch keeps it on the viewer's account, the TV's Twitch player is not signed in to any account. The TV's sign-in
+    (#148) is a token for Twitch's API, not a session of Twitch's player, and a page cannot sign another site's frame in.
+
+  So the TV would show the warning again either way. A quick test could still show which of the two Twitch does, but
+  neither answer changes this.
+- **A pointer the remote moves.** A pointer PRISM draws cannot click the button. It is only a picture on PRISM's page. A
+  page cannot reach into another site's frame, and a click PRISM makes up never counts as the viewer's.
+  A pointer from the TV itself might work. The Gen 5 is a Chromecast with Google TV, and Android TV has "mouse toggle"
+  apps that turn the remote's arrows into a real system pointer. Their taps are real input, so a tap on Twitch's button
+  should reach it, because PRISM's player sits above Cast's touch layer. It needs no PRISM code. It is untried on a Cast
+  receiver, so it goes into the lab run below.
+
 ## Design
 
 **Lookup** (`src/cast-receiver/twitchSignIn.ts`, which already holds the token and the login-to-id map):
@@ -108,9 +127,17 @@ The short form, beside the guide, is "<name> has a content warning". "Offline" s
 
 ## After this ships
 
-The lab test goes in `tools/cast-lab`. On a warned channel, OK focuses the Twitch frame (`frame.focus()`). The test checks:
-- whether the remote's OK and arrows then reach Twitch's button;
-- whether Back still comes back to PRISM.
+The lab run on the Gen 5 tries two ways past the warning, on a warned channel.
 
-It gets a short write-up in `FINDINGS.md`. If OK does work, a follow-up changes the words, and what OK does on a warned
-channel that has not started.
+1. **OK focuses Twitch's frame.** This is a lab page in `tools/cast-lab`: OK calls `frame.focus()`. The run checks:
+   - whether the remote's OK and arrows then reach Twitch's button;
+   - whether Back still comes back to PRISM.
+2. **A system pointer.** This needs no code. With a mouse-toggle app installed on the Chromecast, the run checks:
+   - whether its pointer shows over the Cast receiver;
+   - whether a tap on Twitch's button starts the stream.
+
+The run also notes whether the TV remembers the consent the next time that channel is tuned.
+
+It gets a short write-up in `FINDINGS.md`. If either way works, a follow-up changes the words. For the first way, the
+follow-up also changes what OK does on a warned channel that has not started. For the second, the words say to use the
+pointer.
