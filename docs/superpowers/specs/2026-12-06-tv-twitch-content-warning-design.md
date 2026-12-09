@@ -1,6 +1,6 @@
 # TV: say when a Twitch channel has a content warning (short design)
 
-2026-12-06. Status: draft, waiting for the owner's approval.
+2026-12-06. Status: approved by the owner 2026-12-09 and built (plan `docs/superpowers/plans/2026-12-09-tv-twitch-content-warning.md`).
 
 ## Why
 

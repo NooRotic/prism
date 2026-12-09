@@ -1423,6 +1423,15 @@ describe('Twitch and YouTube on the TV', () => {
             : answer(200, { data: [{ user_id: '11', user_login: 'audrareins', user_name: 'AudraReins', game_name: 'Art', thumbnail_url: null, started_at: '2026-12-03T10:00:00Z' }], pagination: {} })
         }
         if (url.includes('/helix/users?login=')) return answer(200, { data: [{ id: '11', login: 'audrareins' }] })
+        // Content warnings: both channels carry a label.
+        if (url.includes('/helix/channels?')) {
+          return answer(200, {
+            data: [
+              { broadcaster_id: '11', broadcaster_login: 'audrareins', content_classification_labels: ['MatureGame'] },
+              { broadcaster_id: '22', broadcaster_login: 'cohhcarnage', content_classification_labels: ['Gambling'] },
+            ],
+          })
+        }
         if (url.endsWith('/helix/eventsub/subscriptions') && init?.method === 'POST') return answer(202, { data: [{ id: 'sub1' }] })
         return answer(204, null)
       })
@@ -1471,6 +1480,10 @@ describe('Twitch and YouTube on the TV', () => {
       wait(60_000)
       await flush()
       expect(signIn.view().failing).toBe(false)
+      // The lookups ran, for the channel tuned and for the raid's target.
+      expect(signIn.view().warnings.get('audrareins')?.warned).toBe(true)
+      expect(signIn.view().warnings.get('cohhcarnage')?.warned).toBe(true)
+      expect(fetchFn.mock.calls.some(([url]) => url.includes('/helix/channels?broadcaster_id=22'))).toBe(true)
       send({ v: 1, type: 'twitch-sign-in', token: null }, 'laptop')
       expect(signIn.view().signedIn).toBe(false)
       wait(1_000)
