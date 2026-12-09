@@ -1149,9 +1149,26 @@ describe('Twitch and YouTube on the TV', () => {
       press('Enter')
       const row = (login: string) => within(guide()!).getAllByRole('option').find((option) => option.textContent?.includes(login))!
       expect(row('denims')).toHaveTextContent('Fortnite · ⚠ Content warning')
+      // The game can shorten in the squeezed guide; the mark is its own piece, kept whole.
+      expect(row('denims').querySelector('.tv-row-game')).toHaveTextContent('Fortnite')
+      expect(row('denims').querySelector('.tv-row-warning')).toHaveTextContent('· ⚠ Content warning')
       expect(row('vio')).toHaveTextContent('Just Chatting')
       expect(row('vio')).not.toHaveTextContent('Content warning')
       expect(row('audrareins')).not.toHaveTextContent('Content warning')
+    })
+
+    it('gives a warned channel that played, then stopped, the ordinary words', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      for (let t = 0; t < 10_000; t += 250) {
+        twitch.sample = { time: (twitch.sample?.time ?? 0) + 0.25, paused: false, ended: false, stopped: false }
+        wait(250)
+      }
+      wait(65_000)
+      expect(now()).toHaveTextContent('denims is not available right now')
+      expect(now()).not.toHaveTextContent('has a content warning')
+      press('BrowserBack')
+      expect(screen.getByText('denims is not available right now. Press Up or Down for another channel.')).toBeInTheDocument()
     })
 
     it('says so beside the open guide too, while it tunes and once it has failed', async () => {
@@ -1272,6 +1289,19 @@ describe('Twitch and YouTube on the TV', () => {
       raids.raid(RAID)
       expect(banner()).toHaveTextContent('Content warning')
       expect(banner()).not.toHaveTextContent('Raid from')
+    })
+
+    it('a raid to a channel with a content warning that never starts says why, after its new player’s wait', async () => {
+      const { raids, set } = await signedIn()
+      set({ warnings: new Map([['cohhcarnage', { warned: true, at: Date.now() }]]) })
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      wait(HOP_REBUILD_MS)
+      wait(EMBED_FAIL_AFTER_MS + 1000)
+      expect(
+        screen.getByText("CohhCarnage has a content warning that Twitch asks you to accept on screen, and the TV remote can't reach it. Watch it on your phone or computer, or press Up or Down for another channel."),
+      ).toBeInTheDocument()
     })
 
     it('a raid from a channel the viewer has left is ignored', async () => {

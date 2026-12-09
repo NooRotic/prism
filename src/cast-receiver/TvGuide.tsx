@@ -43,7 +43,6 @@ export default function TvGuide({ groups, at, playingId, isWarned }: TvGuideProp
           const { kind } = entry.channel
           const platform = kind === 'twitch' || kind === 'twitch-vod' ? ' tv-row-twitch' : kind === 'youtube' ? ' tv-row-youtube' : ''
           const warned = entry.channel.kind === 'twitch' && isWarned?.(entry.channel.login) === true
-          const detail = [entry.detail, warned ? '⚠ Content warning' : null].filter(Boolean).join(' · ')
           return (
             <li key={entry.id} role="option" aria-selected={selected} aria-current={playing ? 'true' : undefined} className={`tv-row${platform}`}>
               {entry.stream === null && entry.logo !== null ? (
@@ -53,7 +52,13 @@ export default function TvGuide({ groups, at, playingId, isWarned }: TvGuideProp
               )}
               <span className="tv-row-name">
                 {entry.name}
-                {detail && <span className="tv-row-detail">{detail}</span>}
+                {(entry.detail || warned) && (
+                  // The game shortens in a narrow guide; the mark after it is kept whole (tv.css).
+                  <span className="tv-row-detail">
+                    {entry.detail && <span className="tv-row-game">{entry.detail}</span>}
+                    {warned && <span className="tv-row-warning">{entry.detail ? ' · ' : ''}⚠ Content warning</span>}
+                  </span>
+                )}
               </span>
               <CountryFlag code={entry.stream?.country ?? null} size={tvPixels(32)} />
               {playing && (

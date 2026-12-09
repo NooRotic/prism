@@ -504,9 +504,11 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
   const card = hand.card && stream
   const bar = hand.bar && channel ? channel : null
   const named = preview ? preview.channel : channel && (SHOWS_STATE.has(state) || (state === 'playing' && fresh === channel)) ? channel : null
-  // Twitch's labels say this live channel asks the viewer to accept a content warning, which the remote cannot reach.
+  // Twitch's labels say this live channel asks the viewer to accept a content warning, which the remote cannot reach. Its
+  // failure is put down to that only when its picture never started: one that played and then stopped had got past it.
   const warned = channel?.kind === 'twitch' && hasWarning(signIn, channel.login)
-  const message = channel === null || preview !== null || guide !== null || card || bar ? null : failureText(channel.name, state, reason, warned)
+  const neverStarted = warned && timing.startedInMs === null
+  const message = channel === null || preview !== null || guide !== null || card || bar ? null : failureText(channel.name, state, reason, neverStarted)
 
   const liveOf = (shown: CastChannel) => (shown.kind === 'twitch' ? true : shown.kind === 'twitch-vod' ? false : shown.live)
   const playingId = channel ? entryId(channel) : null
@@ -605,7 +607,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
             state={state}
             live={liveOf(channel)}
             debug={debug}
-            note={stopText(channel.name, state, reason, warned) ?? warningNote ?? hopNote}
+            note={stopText(channel.name, state, reason, neverStarted) ?? warningNote ?? hopNote}
             compact
           />
         </Slot>

@@ -438,6 +438,21 @@ describe('content warnings', () => {
     expect(hasWarning(signIn.view(), 'vio')).toBe(true)
   })
 
+  it('keeps the list lookup’s answers when the same account’s token is handed over again meanwhile', async () => {
+    const slow = held()
+    followed.push(live(['vio']))
+    channels.push(slow.promise)
+    signIn.give(T1, 's1')
+    await flush()
+    signIn.give(T2, 's2')
+    await flush()
+    expect(signIn.view().user).toBe('U1')
+    slow.give(channelsAnswer(channel('vio', ['Gambling'])))
+    await flush()
+    expect(followedCalls()).toHaveLength(1)
+    expect(hasWarning(signIn.view(), 'vio')).toBe(true)
+  })
+
   it('a 401 on the lookup drops the sign-in, as any call does', async () => {
     followed.push(live(['vio']))
     channels.push({ status: 401 })
@@ -563,6 +578,22 @@ describe('looking up one channel', () => {
     slow.give({ status: 200, body: { data: [{ id: '22' }] } })
     await flush()
     expect(userCalls()).toHaveLength(1)
+    expect(channelCalls()).toHaveLength(1)
+  })
+
+  it('keeps its answer when the same account’s token is handed over again meanwhile, and asks only once', async () => {
+    await signedIn()
+    const slow = held()
+    channels.push(slow.promise)
+    signIn.lookUp('cohh', '22')
+    await flush()
+    signIn.give(T2, 's2')
+    await flush()
+    expect(signIn.view().user).toBe('U1')
+    signIn.lookUp('cohh', '22')
+    slow.give(channelsAnswer(cohh(['Gambling'])))
+    await flush()
+    expect(hasWarning(signIn.view(), 'cohh')).toBe(true)
     expect(channelCalls()).toHaveLength(1)
   })
 

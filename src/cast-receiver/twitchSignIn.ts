@@ -145,8 +145,14 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
   let checkTimer: ReturnType<typeof setInterval> | null = null
   let disposed = false
   const listeners = new Set<() => void>()
-  /** Logins being looked up on their own, with the sign-in that asked: one lookup per login at a time. */
-  const looking = new Map<string, InUse>()
+  /** Logins being looked up on their own, with the account that asked: one lookup per login and account at a time. */
+  const looking = new Map<string, string>()
+
+  /**
+   * A lookup's answer no longer belongs here: disposed, signed out, or another account. A new token for the same account (each
+   * connection hands it over again) keeps it: labels are facts about the channel, whichever of the account's tokens asked.
+   */
+  const gone = (mine: InUse): boolean => disposed || inUse === null || inUse.userId !== mine.userId
 
   function set(change: Partial<SignInView>): void {
     current = { ...current, ...change }
@@ -313,7 +319,7 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
         .map((id) => `broadcaster_id=${encodeURIComponent(id)}`)
         .join('&')
       const answer = await signed(mine, `/channels?${query}`)
-      if (disposed || inUse !== mine) return
+      if (gone(mine)) return
       const rows = warningsIn(answer, now())
       if (rows === null) return
       for (const [login, warning] of rows) found.set(login, warning)
@@ -321,22 +327,22 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     if (found.size > 0) set({ warnings: new Map([...current.warnings, ...found]) })
   }
 
-  /** One channel's labels: its id first when the TV does not know it. An answer for an account no longer in use is dropped. */
+  /** One channel's labels: its id first when the TV does not know it. An answer for an account no longer signed in is dropped. */
   async function lookUpOne(mine: InUse, login: string, given: string | null): Promise<void> {
     try {
       let id = given ?? current.ids.get(login) ?? null
       if (id === null) {
         const user = await signed(mine, `/users?login=${encodeURIComponent(login)}`)
-        if (disposed || inUse !== mine) return
+        if (gone(mine)) return
         id = user.status === 200 ? firstId(user.body) : null
         if (id === null) return
       }
       const answer = await signed(mine, `/channels?broadcaster_id=${encodeURIComponent(id)}`)
-      if (disposed || inUse !== mine) return
+      if (gone(mine)) return
       const found = warningsIn(answer, now())?.get(login)
       if (found) set({ warnings: new Map([...current.warnings, [login, found]]) })
     } finally {
-      if (looking.get(login) === mine) looking.delete(login)
+      if (looking.get(login) === mine.userId) looking.delete(login)
     }
   }
 
@@ -386,10 +392,10 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     lookUp(login, id = null) {
       const mine = inUse
       const key = login.toLowerCase()
-      if (disposed || !mine || looking.get(key) === mine) return
+      if (disposed || !mine || looking.get(key) === mine.userId) return
       const known = current.warnings.get(key)
       if (known && now() - known.at < WARNING_HOLD_MS) return
-      looking.set(key, mine)
+      looking.set(key, mine.userId)
       void lookUpOne(mine, key, id)
     },
     async helix(path, init = {}) {

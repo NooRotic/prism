@@ -553,7 +553,6 @@
   window.addEventListener('blur', function () { setTimeout(function () { log('warn', 'window blur: focus is now ' + focusName()) }, 0) })
   // And the page getting it back (test 9: did Back, or anything else, return the keys?).
   window.addEventListener('focus', function () { log('info', 'window focus: the page has the keys again · focus ' + focusName()) })
-  window.addEventListener('focus', function () { log('info', 'window focus') })
   var lastFocus = focusName()
   setInterval(function () { var f = focusName(); if (f !== lastFocus) { log('info', 'focus ' + lastFocus + ' -> ' + f); lastFocus = f } }, 500)
 

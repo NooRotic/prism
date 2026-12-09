@@ -513,9 +513,20 @@ html[data-picture='guide'] cast-media-player {
   box-shadow: inset 0.25rem 0 0 #ff0000;
 }
 .tv-row-detail {
-  display: block;
+  display: flex;
   font-size: 0.75em;
   opacity: 0.8;
+}
+/* A long game gives way, so a content warning after it always shows whole. */
+.tv-row-game {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-row-warning {
+  flex: none;
+  white-space: pre;
 }
 .tv-row-logo {
   border-radius: 0.25rem;
