@@ -1,4 +1,4 @@
-import { clockParts, debugLine, type DebugInput, qualityLabel, signInLine, stopText } from '../tvText'
+import { clockParts, debugLine, type DebugInput, failureText, qualityLabel, signInLine, stopText } from '../tvText'
 
 const base: DebugInput = { state: 'tuning', sinceTuneMs: 1420, startedInMs: null, report: { engine: 'shaka', step: 'PLAYER_LOADING' }, kind: 'hls', live: true, place: { at: 12, of: 58 } }
 const PLAYING = { engine: 'shaka', step: 'PLAYING', width: 1920, height: 1080, bitrate: 6.2e6, bandwidth: 4.1e7, buffered: 8.4, behindLive: 4.1, dropped: 0 }
@@ -107,6 +107,28 @@ describe('the words for a stopped picture', () => {
 
   it('says nothing while a picture is on or starting', () => {
     for (const state of ['playing', 'tuning', 'paused', 'buffering', 'idle'] as const) expect(stopText('Vio', state, null)).toBeNull()
+  })
+
+  it('says a channel with a content warning has one, unless Twitch says it is offline', () => {
+    expect(stopText('Vio', 'failed', null, true)).toBe('Vio has a content warning')
+    expect(stopText('Vio', 'failed', 'blocked', true)).toBe('Vio has a content warning')
+    expect(stopText('Vio', 'failed', 'offline', true)).toBe('Vio is offline')
+    expect(stopText('Vio', 'tuning', null, true)).toBeNull()
+  })
+})
+
+describe('the message for a picture that is not on', () => {
+  it('adds the way on', () => {
+    expect(failureText('Vio', 'failed', null)).toBe('Vio is not available right now. Press Up or Down for another channel.')
+    expect(failureText('Vio', 'failed', 'offline', true)).toBe('Vio is offline. Press Up or Down for another channel.')
+    expect(failureText('Vio', 'ended', null)).toBe('Vio has finished. Press Up or Down for another channel.')
+    expect(failureText('Vio', 'playing', null, true)).toBeNull()
+  })
+
+  it('explains a content warning the remote cannot reach', () => {
+    expect(failureText('Vio', 'failed', null, true)).toBe(
+      "Vio has a content warning that Twitch asks you to accept on screen, and the TV remote can't reach it. Watch it on your phone or computer, or press Up or Down for another channel.",
+    )
   })
 })
 

@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import jsQR from 'jsqr'
 import { shareUrl } from '../../lib/cast/qrCode'
 import type { CastChannel, CastLoadData, CastStream, FailReason, NowMessage, ToTv } from '../../lib/cast/messages'
-import type { CastEngine, EngineReport, EngineSample, PlayEngine } from '../../lib/cast/tuner'
+import { EMBED_FAIL_AFTER_MS, type CastEngine, type EngineReport, type EngineSample, type PlayEngine } from '../../lib/cast/tuner'
 import { loadStreamSnapshot, refreshStreamSnapshot, type StreamEntry, type StreamSnapshot } from '../../lib/streamsApi'
 import { fetchTvSettings } from '../../lib/tvSettingsApi'
 import TvApp, { FOLLOW_AFTER_MS, HOP_REBUILD_MS, type TvAppProps } from '../TvApp'
@@ -1098,6 +1098,75 @@ describe('Twitch and YouTube on the TV', () => {
     })
   })
 
+  describe('a channel with a content warning', () => {
+    const WARNED = "denims has a content warning that Twitch asks you to accept on screen, and the TV remote can't reach it. Watch it on your phone or computer, or press Up or Down for another channel."
+    async function warned() {
+      const at = Date.now()
+      const fake = fakeSignIn({ given: true, signedIn: true, user: 'u1', warnings: new Map([['denims', { warned: true, at }], ['vio', { warned: false, at }]]) })
+      await open(LIST, { twitch: fake.signIn })
+      return fake
+    }
+
+    it('says Content warning in place of Tuning…, then why, after the same 60 s', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      expect(banner()).toHaveTextContent('Content warning')
+      expect(banner()).not.toHaveTextContent('Tuning…')
+      wait(EMBED_FAIL_AFTER_MS - 1000)
+      expect(screen.queryByText(WARNED)).toBeNull()
+      wait(2000)
+      expect(screen.getByText(WARNED)).toBeInTheDocument()
+    })
+
+    it('leaves a channel without one as it was', async () => {
+      await warned()
+      send(watch(TWITCH('vio')))
+      expect(banner()).toHaveTextContent('Tuning…')
+      expect(banner()).not.toHaveTextContent('Content warning')
+      wait(EMBED_FAIL_AFTER_MS + 1000)
+      expect(screen.getByText('vio is not available right now. Press Up or Down for another channel.')).toBeInTheDocument()
+    })
+
+    it('says offline when Twitch says so', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      twitch.fail('offline')
+      expect(screen.getByText('denims is offline. Press Up or Down for another channel.')).toBeInTheDocument()
+    })
+
+    it('shows Live, and nothing more, when it plays anyway', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      expect(banner()).toHaveTextContent('Live')
+      expect(banner()).not.toHaveTextContent('Content warning')
+    })
+
+    it('marks its row in the guide, after its game', async () => {
+      await warned()
+      send(LISTS)
+      send(watch(TWITCH('vio')))
+      press('Enter')
+      const row = (login: string) => within(guide()!).getAllByRole('option').find((option) => option.textContent?.includes(login))!
+      expect(row('denims')).toHaveTextContent('Fortnite · ⚠ Content warning')
+      expect(row('vio')).toHaveTextContent('Just Chatting')
+      expect(row('vio')).not.toHaveTextContent('Content warning')
+      expect(row('audrareins')).not.toHaveTextContent('Content warning')
+    })
+
+    it('says so beside the open guide too, while it tunes and once it has failed', async () => {
+      await warned()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      press('Enter')
+      expect(now()).toHaveTextContent('Content warning')
+      press('BrowserBack')
+      wait(EMBED_FAIL_AFTER_MS)
+      press('Enter')
+      expect(now()).toHaveTextContent('denims has a content warning')
+    })
+  })
+
   describe('following a raid', () => {
     const AUDRA = TWITCH('audrareins')
     const COHH: CastChannel = { kind: 'twitch', login: 'cohhcarnage', name: 'CohhCarnage', logo: null }
@@ -1193,6 +1262,16 @@ describe('Twitch and YouTube on the TV', () => {
       embedPlays(twitch, 10)
       raids.raid(RAID)
       expect(signIn.lookUp).toHaveBeenCalledWith('cohhcarnage', '22')
+    })
+
+    it('a raid to a channel with a content warning says so, in place of who raided', async () => {
+      const { raids, set } = await signedIn()
+      set({ warnings: new Map([['cohhcarnage', { warned: true, at: Date.now() }]]) })
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      expect(banner()).toHaveTextContent('Content warning')
+      expect(banner()).not.toHaveTextContent('Raid from')
     })
 
     it('a raid from a channel the viewer has left is ignored', async () => {

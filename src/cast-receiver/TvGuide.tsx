@@ -12,10 +12,12 @@ interface TvGuideProps {
   groups: GuideGroup[]
   at: GuidePosition
   playingId: string | null
+  /** Whether a live Twitch channel carries a content warning: its row says so after its game. */
+  isWarned?: (login: string) => boolean
 }
 
 /** The channel list, beside the picture that plays on. The remote moves it; nothing here takes focus. */
-export default function TvGuide({ groups, at, playingId }: TvGuideProps) {
+export default function TvGuide({ groups, at, playingId, isWarned }: TvGuideProps) {
   const group = groups[at.group]
   const count = group.entries.length
   const first = Math.max(0, Math.min(at.row - Math.floor(ROWS / 2), count - ROWS))
@@ -40,6 +42,8 @@ export default function TvGuide({ groups, at, playingId }: TvGuideProps) {
           const playing = entry.id === playingId
           const { kind } = entry.channel
           const platform = kind === 'twitch' || kind === 'twitch-vod' ? ' tv-row-twitch' : kind === 'youtube' ? ' tv-row-youtube' : ''
+          const warned = entry.channel.kind === 'twitch' && isWarned?.(entry.channel.login) === true
+          const detail = [entry.detail, warned ? '⚠ Content warning' : null].filter(Boolean).join(' · ')
           return (
             <li key={entry.id} role="option" aria-selected={selected} aria-current={playing ? 'true' : undefined} className={`tv-row${platform}`}>
               {entry.stream === null && entry.logo !== null ? (
@@ -49,7 +53,7 @@ export default function TvGuide({ groups, at, playingId }: TvGuideProps) {
               )}
               <span className="tv-row-name">
                 {entry.name}
-                {entry.detail && <span className="tv-row-detail">{entry.detail}</span>}
+                {detail && <span className="tv-row-detail">{detail}</span>}
               </span>
               <CountryFlag code={entry.stream?.country ?? null} size={tvPixels(32)} />
               {playing && (
