@@ -88,6 +88,7 @@ function fakeSignIn(start: Partial<SignInView> = {}) {
   const signIn = {
     give: vi.fn(),
     wentOffline: vi.fn(),
+    lookUp: vi.fn(),
     helix: vi.fn(async () => ({ status: 0, body: null })),
     view: () => view,
     subscribe: (listener: () => void) => {
@@ -1027,6 +1028,18 @@ describe('Twitch and YouTube on the TV', () => {
     const TOKEN = 'abcdefghij0123456789abcdefghij'
     const OWN = [TW('own_new'), TW('own_old')]
 
+    it('asks the sign-in about a Twitch channel it tunes, once signed in, and about no other kind', async () => {
+      const { signIn, set } = fakeSignIn({ given: true })
+      await open(LIST, { twitch: signIn })
+      send(watch(TWITCH('denims')))
+      expect(signIn.lookUp).not.toHaveBeenCalled()
+      set({ signedIn: true })
+      expect(signIn.lookUp).toHaveBeenCalledWith('denims')
+      signIn.lookUp.mockClear()
+      send(watch(YT('aqz-KE-bpKQ')))
+      expect(signIn.lookUp).not.toHaveBeenCalled()
+    })
+
     it('hands the token to the TV’s sign-in, with the computer it came from', async () => {
       const { signIn } = fakeSignIn()
       await open(LIST, { twitch: signIn })
@@ -1088,7 +1101,7 @@ describe('Twitch and YouTube on the TV', () => {
   describe('following a raid', () => {
     const AUDRA = TWITCH('audrareins')
     const COHH: CastChannel = { kind: 'twitch', login: 'cohhcarnage', name: 'CohhCarnage', logo: null }
-    const RAID: Raid = { fromLogin: 'audrareins', fromName: 'AudraReins', toLogin: 'cohhcarnage', toName: 'CohhCarnage' }
+    const RAID: Raid = { fromLogin: 'audrareins', fromName: 'AudraReins', toLogin: 'cohhcarnage', toName: 'CohhCarnage', toId: '22' }
 
     /** The raid watch, standing in: which channel it is told to follow, and a raid sent by hand. */
     function fakeRaids() {
@@ -1172,6 +1185,14 @@ describe('Twitch and YouTube on the TV', () => {
       expect(banner()).toHaveTextContent('Raid from AudraReins')
       expect(guide()).toBeNull()
       expect(lastNow()).toMatchObject({ name: 'CohhCarnage', kind: 'twitch', state: 'tuning' })
+    })
+
+    it('asks the sign-in about the raid’s target, with the raid’s id', async () => {
+      const { signIn, raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      expect(signIn.lookUp).toHaveBeenCalledWith('cohhcarnage', '22')
     })
 
     it('a raid from a channel the viewer has left is ignored', async () => {

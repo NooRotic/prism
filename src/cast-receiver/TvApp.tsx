@@ -68,6 +68,7 @@ const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, user: 
 const NEVER_SIGNED_IN: TwitchSignIn = {
   give: () => {},
   wentOffline: () => {},
+  lookUp: () => {},
   helix: async () => ({ status: 0, body: null }),
   view: () => NEVER_SIGNED_IN_VIEW,
   subscribe: () => () => {},
@@ -245,11 +246,13 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
       // while a flip they pressed is still waiting to tune: theirs wins, as it does over a stop.
       if (playing?.kind !== 'twitch' || playing.login !== raid.fromLogin || handNow.current.pending) return
       const target: CastChannel = { kind: 'twitch', login: raid.toLogin, name: raid.toName, logo: null }
+      // Its content warning, with the id the raid gave: the tune below asks again, which the sign-in finds in hand.
+      twitch.lookUp(raid.toLogin, raid.toId)
       keepHop({ channel: target, fromName: raid.fromName, rebuilt: false, played: false })
       tuner.tune(target)
       handle({ type: 'hopped' }, performance.now())
     },
-    [tuner, keepHop, handle],
+    [tuner, keepHop, handle, twitch],
   )
   const onRaidNow = useRef(onRaid)
   useLayoutEffect(() => {
@@ -297,6 +300,12 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
     }, FOLLOW_AFTER_MS)
     return () => clearTimeout(timer)
   }, [followLogin, followUser])
+  // A Twitch channel the TV tunes, by any way (the guide, the computer, a raid): whether it carries a content warning. The
+  // list's channels are answered already; the sign-in asks Twitch about the rest, once it is signed in.
+  const lookFor = signIn.signedIn && view.channel?.kind === 'twitch' ? view.channel.login : null
+  useEffect(() => {
+    if (lookFor !== null) twitch.lookUp(lookFor)
+  }, [lookFor, twitch])
   // A hop still starting after 15 s may be on a player that died following the raid: it gets a new one.
   const hopWaiting = hop !== null && !hop.rebuilt && !hop.played ? hop.channel : null
   useEffect(() => {

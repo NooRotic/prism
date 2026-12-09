@@ -229,7 +229,13 @@ describe('a raid', () => {
   it('from the followed channel is passed on, with names', async () => {
     const w = await following()
     w.last().say(raidFrom('1', 'alpha', 'charlie'))
-    expect(w.raids).toEqual([{ fromLogin: 'alpha', fromName: 'ALPHA', toLogin: 'charlie', toName: 'CHARLIE' }])
+    expect(w.raids).toEqual([{ fromLogin: 'alpha', fromName: 'ALPHA', toLogin: 'charlie', toName: 'CHARLIE', toId: '9' }])
+  })
+
+  it('without the target’s id, is passed on with none', async () => {
+    const w = await following()
+    w.last().say(raidFrom('1', 'alpha', 'charlie', { to_broadcaster_user_id: undefined }))
+    expect(w.raids).toEqual([{ fromLogin: 'alpha', fromName: 'ALPHA', toLogin: 'charlie', toName: 'CHARLIE', toId: null }])
   })
 
   it('from another channel is ignored (the viewer moved on as it began)', async () => {

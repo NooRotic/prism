@@ -1,5 +1,5 @@
 import { LIVE_REFRESH_MS } from '../../lib/cast/twitchLive'
-import { CHECK_EVERY_MS, createTwitchSignIn, hasWarning, twitchLiveFrom, type FetchFn, type SignInView, type TwitchSignIn } from '../twitchSignIn'
+import { CHECK_EVERY_MS, createTwitchSignIn, hasWarning, WARNING_HOLD_MS, twitchLiveFrom, type FetchFn, type SignInView, type TwitchSignIn } from '../twitchSignIn'
 
 const T1 = 'a1'.repeat(15)
 const T2 = 'b2'.repeat(15)
@@ -52,6 +52,7 @@ let signIn: TwitchSignIn
 const flush = () => vi.advanceTimersByTimeAsync(0)
 const followedCalls = () => calls.filter((call) => call.url.startsWith(FOLLOWED))
 const channelCalls = () => calls.filter((call) => call.url.startsWith(CHANNELS))
+const userCalls = () => calls.filter((call) => call.url.startsWith(USERS))
 const headersOf = (call: { init: RequestInit }) => call.init.headers as Record<string, string>
 
 beforeEach(() => {
@@ -496,6 +497,114 @@ describe('content warnings', () => {
     expect(hasWarning(view, 'x')).toBe(false)
     expect(hasWarning(view, 'y')).toBe(false)
     expect(hasWarning(view, 'z')).toBe(true)
+  })
+})
+
+describe('looking up one channel', () => {
+  async function signedIn(list: string[] = []) {
+    followed.push(live(list))
+    signIn.give(T1, 's1')
+    await flush()
+  }
+  const cohh = (labels: unknown = []) => ({ ...channel('cohh', labels), broadcaster_id: '22' })
+
+  it('finds the id through /users, then asks for its labels', async () => {
+    await signedIn()
+    users.push({ status: 200, body: { data: [{ id: '22', login: 'cohh' }] } })
+    channels.push(channelsAnswer(cohh(['Gambling'])))
+    signIn.lookUp('cohh')
+    await flush()
+    expect(userCalls().map((call) => call.url)).toEqual([`${USERS}?login=cohh`])
+    expect(headersOf(userCalls()[0])).toEqual({ Authorization: `Bearer ${T1}`, 'Client-Id': 'CID' })
+    expect(channelCalls().map((call) => call.url)).toEqual([`${CHANNELS}?broadcaster_id=22`])
+    expect(hasWarning(signIn.view(), 'cohh')).toBe(true)
+  })
+
+  it('uses the id it is given, or the one from the list, without /users', async () => {
+    await signedIn(['vio'])
+    signIn.lookUp('cohh', '22')
+    await flush()
+    signIn.lookUp('vio')
+    await flush()
+    expect(userCalls()).toHaveLength(0)
+    expect(channelCalls().map((call) => new URL(call.url).searchParams.getAll('broadcaster_id'))).toEqual([['id_vio'], ['22'], ['id_vio']])
+  })
+
+  it('asks again only after 10 minutes', async () => {
+    await signedIn()
+    channels.push(channelsAnswer(cohh()))
+    signIn.lookUp('cohh', '22')
+    await flush()
+    await vi.advanceTimersByTimeAsync(WARNING_HOLD_MS - 1)
+    signIn.lookUp('cohh', '22')
+    await flush()
+    expect(channelCalls()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    signIn.lookUp('cohh', '22')
+    await flush()
+    expect(channelCalls()).toHaveLength(2)
+  })
+
+  it('needs no call for a listed channel the list’s lookup has just answered', async () => {
+    channels.push(channelsAnswer(channel('vio', ['Gambling'])))
+    await signedIn(['vio'])
+    signIn.lookUp('vio')
+    await flush()
+    expect(channelCalls()).toHaveLength(1)
+  })
+
+  it('looks up a login once at a time', async () => {
+    await signedIn()
+    const slow = held()
+    users.push(slow.promise)
+    signIn.lookUp('cohh')
+    signIn.lookUp('COHH')
+    await flush()
+    slow.give({ status: 200, body: { data: [{ id: '22' }] } })
+    await flush()
+    expect(userCalls()).toHaveLength(1)
+    expect(channelCalls()).toHaveLength(1)
+  })
+
+  it('does nothing when signed out', async () => {
+    signIn.lookUp('cohh', '22')
+    await flush()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('drops an answer for an account no longer in use', async () => {
+    await signedIn()
+    const slow = held()
+    channels.push(slow.promise)
+    signIn.lookUp('cohh', '22')
+    await flush()
+    validates.push(good('U2'))
+    signIn.give(T2, 's2')
+    await flush()
+    slow.give(channelsAnswer(cohh(['Gambling'])))
+    await flush()
+    expect(signIn.view().user).toBe('U2')
+    expect(hasWarning(signIn.view(), 'cohh')).toBe(false)
+  })
+
+  it('a failed lookup writes nothing, and may be asked again at once', async () => {
+    await signedIn()
+    channels.push({ status: 500 })
+    signIn.lookUp('cohh', '22')
+    await flush()
+    expect(signIn.view().warnings.has('cohh')).toBe(false)
+    signIn.lookUp('cohh', '22')
+    await flush()
+    expect(channelCalls()).toHaveLength(2)
+  })
+
+  it('leaves a login Twitch does not know alone', async () => {
+    await signedIn()
+    signIn.lookUp('nobody')
+    await flush()
+    expect(userCalls()).toHaveLength(1)
+    expect(channelCalls()).toHaveLength(0)
+    expect(signIn.view().warnings.has('nobody')).toBe(false)
   })
 })
 
