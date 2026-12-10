@@ -110,13 +110,30 @@ export function qualityLabel(report: EngineReport): string | null {
 /** A position or a length: m:ss under an hour, h:mm:ss from one (shared with PRISM's cast panel). */
 export { clockTime } from '../lib/cast/chapters'
 
-/** Why a picture is not on, in a few words, with no hint about the keys; null while one is on or starting. */
-export function stopText(name: string, state: TvState, reason: FailReason | null): string | null {
+/** The banner's word, in place of "Tuning…", while a Twitch channel with a content warning starts. */
+export const WARNING_WORD = 'Content warning'
+
+/**
+ * Why a picture is not on, in a few words, with no hint about the keys; null while one is on or starting. `warned`: Twitch's
+ * labels say the channel asks the viewer to accept a content warning, which the remote cannot reach ("offline" still wins).
+ */
+export function stopText(name: string, state: TvState, reason: FailReason | null, warned = false): string | null {
   if (state === 'ended') return `${name} has finished`
   if (state !== 'failed') return null
   if (reason === 'offline') return `${name} is offline`
+  if (warned) return `${name} has a content warning`
   if (reason === 'not-embeddable') return `${name} can't be played on a TV`
   return `${name} is not available right now`
+}
+
+/** Why a channel is not on, in words, with the way on; null when it plays. */
+export function failureText(name: string, state: TvState, reason: FailReason | null, warned = false): string | null {
+  const text = stopText(name, state, reason, warned)
+  if (text === null) return null
+  if (warned && state === 'failed' && reason !== 'offline') {
+    return `${text} that Twitch asks you to accept on screen, and the TV remote can't reach it. Watch it on your phone or computer, or press Up or Down for another channel.`
+  }
+  return `${text}. Press Up or Down for another channel.`
 }
 
 /**

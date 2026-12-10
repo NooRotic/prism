@@ -30,6 +30,8 @@ export interface Raid {
   fromName: string
   toLogin: string
   toName: string
+  /** The target's Twitch id, as the event names it (null when it does not): its content warning is looked up with it. */
+  toId: string | null
 }
 
 export type RaidStatus = 'on' | 'off' | 'failing'
@@ -274,6 +276,7 @@ export function createRaidWatch({ helix, idOf, open, onRaid }: RaidWatchDeps): R
       fromName: nameOf(event.from_broadcaster_user_name) ?? fromLogin,
       toLogin,
       toName: nameOf(event.to_broadcaster_user_name) ?? toLogin,
+      toId,
     })
   }
 

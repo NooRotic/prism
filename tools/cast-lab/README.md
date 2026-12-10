@@ -41,6 +41,7 @@ what a banner drawn over the picture does. It is not product code and no build i
 | 5 Twitch, touch layer hidden | Twitch with Cast's `touch-controls` set to `display: none`. |
 | 6 Twitch, player above touch layer | Twitch stacked above Cast's layer (the approach that works). |
 | 7 Twitch surf, full screen | One full-screen player; ▲ ▼ change channel with `setChannel()`; OK puts a banner over the picture for 5 s. |
+| 9 Twitch, content warning | One full-screen player above the touch layer, for a channel with a content warning. OK focuses the player's frame, so the remote's keys go to Twitch's "Start watching". The page takes the keys back 45 s after. |
 
 Keys on the TV: ◀ ▶ previous / next test, OK sound + play, ▲ take the keys back, ▼ report now, Back twice to leave.
 In test 7, ▲ ▼ change channel and OK starts the banner check. Every key logs how long it **waited** before the page

@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import jsQR from 'jsqr'
 import { shareUrl } from '../../lib/cast/qrCode'
 import type { CastChannel, CastLoadData, CastStream, FailReason, NowMessage, ToTv } from '../../lib/cast/messages'
-import type { CastEngine, EngineReport, EngineSample, PlayEngine } from '../../lib/cast/tuner'
+import { EMBED_FAIL_AFTER_MS, type CastEngine, type EngineReport, type EngineSample, type PlayEngine } from '../../lib/cast/tuner'
 import { loadStreamSnapshot, refreshStreamSnapshot, type StreamEntry, type StreamSnapshot } from '../../lib/streamsApi'
 import { fetchTvSettings } from '../../lib/tvSettingsApi'
 import TvApp, { FOLLOW_AFTER_MS, HOP_REBUILD_MS, type TvAppProps } from '../TvApp'
@@ -83,11 +83,12 @@ const send = (message: ToTv, from = 'computer') => act(() => sendMessage(message
 
 /** The TV's Twitch sign-in, standing in: what it shows is set by hand. */
 function fakeSignIn(start: Partial<SignInView> = {}) {
-  let view: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map(), ...start }
+  let view: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map(), warnings: new Map(), ...start }
   const listeners = new Set<() => void>()
   const signIn = {
     give: vi.fn(),
     wentOffline: vi.fn(),
+    lookUp: vi.fn(),
     helix: vi.fn(async () => ({ status: 0, body: null })),
     view: () => view,
     subscribe: (listener: () => void) => {
@@ -1027,6 +1028,18 @@ describe('Twitch and YouTube on the TV', () => {
     const TOKEN = 'abcdefghij0123456789abcdefghij'
     const OWN = [TW('own_new'), TW('own_old')]
 
+    it('asks the sign-in about a Twitch channel it tunes, once signed in, and about no other kind', async () => {
+      const { signIn, set } = fakeSignIn({ given: true })
+      await open(LIST, { twitch: signIn })
+      send(watch(TWITCH('denims')))
+      expect(signIn.lookUp).not.toHaveBeenCalled()
+      set({ signedIn: true })
+      expect(signIn.lookUp).toHaveBeenCalledWith('denims')
+      signIn.lookUp.mockClear()
+      send(watch(YT('aqz-KE-bpKQ')))
+      expect(signIn.lookUp).not.toHaveBeenCalled()
+    })
+
     it('hands the token to the TV’s sign-in, with the computer it came from', async () => {
       const { signIn } = fakeSignIn()
       await open(LIST, { twitch: signIn })
@@ -1085,10 +1098,96 @@ describe('Twitch and YouTube on the TV', () => {
     })
   })
 
+  describe('a channel with a content warning', () => {
+    const WARNED = "denims has a content warning that Twitch asks you to accept on screen, and the TV remote can't reach it. Watch it on your phone or computer, or press Up or Down for another channel."
+    async function warned() {
+      const at = Date.now()
+      const fake = fakeSignIn({ given: true, signedIn: true, user: 'u1', warnings: new Map([['denims', { warned: true, at }], ['vio', { warned: false, at }]]) })
+      await open(LIST, { twitch: fake.signIn })
+      return fake
+    }
+
+    it('says Content warning in place of Tuning…, then why, after the same 60 s', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      expect(banner()).toHaveTextContent('Content warning')
+      expect(banner()).not.toHaveTextContent('Tuning…')
+      wait(EMBED_FAIL_AFTER_MS - 1000)
+      expect(screen.queryByText(WARNED)).toBeNull()
+      wait(2000)
+      expect(screen.getByText(WARNED)).toBeInTheDocument()
+    })
+
+    it('leaves a channel without one as it was', async () => {
+      await warned()
+      send(watch(TWITCH('vio')))
+      expect(banner()).toHaveTextContent('Tuning…')
+      expect(banner()).not.toHaveTextContent('Content warning')
+      wait(EMBED_FAIL_AFTER_MS + 1000)
+      expect(screen.getByText('vio is not available right now. Press Up or Down for another channel.')).toBeInTheDocument()
+    })
+
+    it('says offline when Twitch says so', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      twitch.fail('offline')
+      expect(screen.getByText('denims is offline. Press Up or Down for another channel.')).toBeInTheDocument()
+    })
+
+    it('shows Live, and nothing more, when it plays anyway', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      embedPlays(twitch, 10)
+      expect(banner()).toHaveTextContent('Live')
+      expect(banner()).not.toHaveTextContent('Content warning')
+    })
+
+    it('marks its row in the guide, after its game', async () => {
+      await warned()
+      send(LISTS)
+      send(watch(TWITCH('vio')))
+      press('Enter')
+      const row = (login: string) => within(guide()!).getAllByRole('option').find((option) => option.textContent?.includes(login))!
+      expect(row('denims')).toHaveTextContent('Fortnite · ⚠ Content warning')
+      // The game can shorten in the squeezed guide; the mark is its own piece, kept whole.
+      expect(row('denims').querySelector('.tv-row-game')).toHaveTextContent('Fortnite')
+      expect(row('denims').querySelector('.tv-row-warning')).toHaveTextContent('· ⚠ Content warning')
+      expect(row('vio')).toHaveTextContent('Just Chatting')
+      expect(row('vio')).not.toHaveTextContent('Content warning')
+      expect(row('audrareins')).not.toHaveTextContent('Content warning')
+    })
+
+    it('gives a warned channel that played, then stopped, the ordinary words', async () => {
+      await warned()
+      send(watch(TWITCH('denims')))
+      for (let t = 0; t < 10_000; t += 250) {
+        twitch.sample = { time: (twitch.sample?.time ?? 0) + 0.25, paused: false, ended: false, stopped: false }
+        wait(250)
+      }
+      wait(65_000)
+      expect(now()).toHaveTextContent('denims is not available right now')
+      expect(now()).not.toHaveTextContent('has a content warning')
+      press('BrowserBack')
+      expect(screen.getByText('denims is not available right now. Press Up or Down for another channel.')).toBeInTheDocument()
+    })
+
+    it('says so beside the open guide too, while it tunes and once it has failed', async () => {
+      await warned()
+      send(LISTS)
+      send(watch(TWITCH('denims')))
+      press('Enter')
+      expect(now()).toHaveTextContent('Content warning')
+      press('BrowserBack')
+      wait(EMBED_FAIL_AFTER_MS)
+      press('Enter')
+      expect(now()).toHaveTextContent('denims has a content warning')
+    })
+  })
+
   describe('following a raid', () => {
     const AUDRA = TWITCH('audrareins')
     const COHH: CastChannel = { kind: 'twitch', login: 'cohhcarnage', name: 'CohhCarnage', logo: null }
-    const RAID: Raid = { fromLogin: 'audrareins', fromName: 'AudraReins', toLogin: 'cohhcarnage', toName: 'CohhCarnage' }
+    const RAID: Raid = { fromLogin: 'audrareins', fromName: 'AudraReins', toLogin: 'cohhcarnage', toName: 'CohhCarnage', toId: '22' }
 
     /** The raid watch, standing in: which channel it is told to follow, and a raid sent by hand. */
     function fakeRaids() {
@@ -1172,6 +1271,37 @@ describe('Twitch and YouTube on the TV', () => {
       expect(banner()).toHaveTextContent('Raid from AudraReins')
       expect(guide()).toBeNull()
       expect(lastNow()).toMatchObject({ name: 'CohhCarnage', kind: 'twitch', state: 'tuning' })
+    })
+
+    it('asks the sign-in about the raid’s target, with the raid’s id', async () => {
+      const { signIn, raids } = await signedIn()
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      expect(signIn.lookUp).toHaveBeenCalledWith('cohhcarnage', '22')
+    })
+
+    it('a raid to a channel with a content warning says so, in place of who raided', async () => {
+      const { raids, set } = await signedIn()
+      set({ warnings: new Map([['cohhcarnage', { warned: true, at: Date.now() }]]) })
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      expect(banner()).toHaveTextContent('Content warning')
+      expect(banner()).not.toHaveTextContent('Raid from')
+    })
+
+    it('a raid to a channel with a content warning that never starts says why, after its new player’s wait', async () => {
+      const { raids, set } = await signedIn()
+      set({ warnings: new Map([['cohhcarnage', { warned: true, at: Date.now() }]]) })
+      send(watch(AUDRA))
+      embedPlays(twitch, 10)
+      raids.raid(RAID)
+      wait(HOP_REBUILD_MS)
+      wait(EMBED_FAIL_AFTER_MS + 1000)
+      expect(
+        screen.getByText("CohhCarnage has a content warning that Twitch asks you to accept on screen, and the TV remote can't reach it. Watch it on your phone or computer, or press Up or Down for another channel."),
+      ).toBeInTheDocument()
     })
 
     it('a raid from a channel the viewer has left is ignored', async () => {
@@ -1323,6 +1453,15 @@ describe('Twitch and YouTube on the TV', () => {
             : answer(200, { data: [{ user_id: '11', user_login: 'audrareins', user_name: 'AudraReins', game_name: 'Art', thumbnail_url: null, started_at: '2026-12-03T10:00:00Z' }], pagination: {} })
         }
         if (url.includes('/helix/users?login=')) return answer(200, { data: [{ id: '11', login: 'audrareins' }] })
+        // Content warnings: both channels carry a label.
+        if (url.includes('/helix/channels?')) {
+          return answer(200, {
+            data: [
+              { broadcaster_id: '11', broadcaster_login: 'audrareins', content_classification_labels: ['MatureGame'] },
+              { broadcaster_id: '22', broadcaster_login: 'cohhcarnage', content_classification_labels: ['Gambling'] },
+            ],
+          })
+        }
         if (url.endsWith('/helix/eventsub/subscriptions') && init?.method === 'POST') return answer(202, { data: [{ id: 'sub1' }] })
         return answer(204, null)
       })
@@ -1371,6 +1510,10 @@ describe('Twitch and YouTube on the TV', () => {
       wait(60_000)
       await flush()
       expect(signIn.view().failing).toBe(false)
+      // The lookups ran, for the channel tuned and for the raid's target.
+      expect(signIn.view().warnings.get('audrareins')?.warned).toBe(true)
+      expect(signIn.view().warnings.get('cohhcarnage')?.warned).toBe(true)
+      expect(fetchFn.mock.calls.some(([url]) => url.includes('/helix/channels?broadcaster_id=22'))).toBe(true)
       send({ v: 1, type: 'twitch-sign-in', token: null }, 'laptop')
       expect(signIn.view().signedIn).toBe(false)
       wait(1_000)

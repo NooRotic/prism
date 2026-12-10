@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { PrismMark } from '../components/brand/PrismMark'
 import { entryId } from '../lib/cast/entries'
-import { channelId, isEmbed, type CastChannel, type FailReason, type NowMessage, type RemoteKey, type ToTv, type TvState, type TvUi, type TwitchListEntry, type YoutubeListEntry } from '../lib/cast/messages'
+import { channelId, isEmbed, type CastChannel, type NowMessage, type RemoteKey, type ToTv, type TvState, type TvUi, type TwitchListEntry, type YoutubeListEntry } from '../lib/cast/messages'
 import { BACK_AGAIN_MS, REMOTE_START, remote, resolveGuide, type RemoteContext, type RemoteEvent, type RemoteState } from '../lib/cast/remote'
 import { guideGroups, guideKeyFor, surfFor, type PushedLists } from '../lib/cast/surf'
 import { createTuner, engineFor, type EngineReport, type EngineSample, type Engines } from '../lib/cast/tuner'
@@ -13,8 +13,8 @@ import TvShareCard from './TvShareCard'
 import { idleAction } from './idle'
 import type { Raid, RaidStatus, RaidWatch } from './raids'
 import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
-import { debugLine, qualityLabel, signInLine, stopText } from './tvText'
-import { twitchLiveFrom, type SignInView, type TwitchSignIn } from './twitchSignIn'
+import { debugLine, failureText, qualityLabel, signInLine, stopText, WARNING_WORD } from './tvText'
+import { hasWarning, twitchLiveFrom, type SignInView, type TwitchSignIn } from './twitchSignIn'
 import { useChannelList } from './useChannelList'
 import { useQrStyle } from './useQrStyle'
 
@@ -64,10 +64,11 @@ interface Hop {
   played: boolean
 }
 
-const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map() }
+const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map(), warnings: new Map() }
 const NEVER_SIGNED_IN: TwitchSignIn = {
   give: () => {},
   wentOffline: () => {},
+  lookUp: () => {},
   helix: async () => ({ status: 0, body: null }),
   view: () => NEVER_SIGNED_IN_VIEW,
   subscribe: () => () => {},
@@ -102,12 +103,6 @@ function sameToSee(a: RemoteState, b: RemoteState): boolean {
 const seekableKind = (channel: CastChannel | null): boolean => channel?.kind === 'twitch-vod' || (channel?.kind === 'youtube' && !channel.live)
 
 const platformOf = (channel: CastChannel): string | null => (channel.kind === 'twitch' || channel.kind === 'twitch-vod' ? 'Twitch' : channel.kind === 'youtube' ? 'YouTube' : null)
-
-/** Why a channel is not on, in words, with the way on; null when it plays. */
-function failureText(channel: CastChannel, state: TvState, reason: FailReason | null): string | null {
-  const text = stopText(channel.name, state, reason)
-  return text === null ? null : `${text}. Press Up or Down for another channel.`
-}
 
 /** PRISM on the TV: the picture is one of three players; everything PRISM draws, and the remote, is here. */
 export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEVER_SIGNED_IN, raids }: TvAppProps) {
@@ -245,11 +240,13 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
       // while a flip they pressed is still waiting to tune: theirs wins, as it does over a stop.
       if (playing?.kind !== 'twitch' || playing.login !== raid.fromLogin || handNow.current.pending) return
       const target: CastChannel = { kind: 'twitch', login: raid.toLogin, name: raid.toName, logo: null }
+      // Its content warning, with the id the raid gave: the tune below asks again, which the sign-in finds in hand.
+      twitch.lookUp(raid.toLogin, raid.toId)
       keepHop({ channel: target, fromName: raid.fromName, rebuilt: false, played: false })
       tuner.tune(target)
       handle({ type: 'hopped' }, performance.now())
     },
-    [tuner, keepHop, handle],
+    [tuner, keepHop, handle, twitch],
   )
   const onRaidNow = useRef(onRaid)
   useLayoutEffect(() => {
@@ -297,6 +294,12 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
     }, FOLLOW_AFTER_MS)
     return () => clearTimeout(timer)
   }, [followLogin, followUser])
+  // A Twitch channel the TV tunes, by any way (the guide, the computer, a raid): whether it carries a content warning. The
+  // list's channels are answered already; the sign-in asks Twitch about the rest, once it is signed in.
+  const lookFor = signIn.signedIn && view.channel?.kind === 'twitch' ? view.channel.login : null
+  useEffect(() => {
+    if (lookFor !== null) twitch.lookUp(lookFor)
+  }, [lookFor, twitch])
   // A hop still starting after 15 s may be on a player that died following the raid: it gets a new one.
   const hopWaiting = hop !== null && !hop.rebuilt && !hop.played ? hop.channel : null
   useEffect(() => {
@@ -501,7 +504,11 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
   const card = hand.card && stream
   const bar = hand.bar && channel ? channel : null
   const named = preview ? preview.channel : channel && (SHOWS_STATE.has(state) || (state === 'playing' && fresh === channel)) ? channel : null
-  const message = channel === null || preview !== null || guide !== null || card || bar ? null : failureText(channel, state, reason)
+  // Twitch's labels say this live channel asks the viewer to accept a content warning, which the remote cannot reach. Its
+  // failure is put down to that only when its picture never started: one that played and then stopped had got past it.
+  const warned = channel?.kind === 'twitch' && hasWarning(signIn, channel.login)
+  const neverStarted = warned && timing.startedInMs === null
+  const message = channel === null || preview !== null || guide !== null || card || bar ? null : failureText(channel.name, state, reason, neverStarted)
 
   const liveOf = (shown: CastChannel) => (shown.kind === 'twitch' ? true : shown.kind === 'twitch-vod' ? false : shown.live)
   const playingId = channel ? entryId(channel) : null
@@ -510,6 +517,8 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
   const signInText = signInLine(signIn, twitchSource, wallNow, raidStatus)
   const hopHere = hop !== null && channel === hop.channel ? hop : null
   const hopNote = hopHere && state === 'tuning' ? `Raid from ${hopHere.fromName}` : null
+  // It wins over the raid's note: it is what explains the screen the viewer sees.
+  const warningNote = warned && state === 'tuning' ? WARNING_WORD : null
   const raidText = hopHere?.rebuilt ? 'raid: new player' : null
   const playerLine = channel
     ? debugLine({
@@ -586,7 +595,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
       )}
       {guide && (
         <Slot rect={slot('guide')}>
-          <TvGuide groups={context.groups} at={guide} playingId={context.playingId} />
+          <TvGuide groups={context.groups} at={guide} playingId={context.playingId} isWarned={(login) => hasWarning(signIn, login)} />
         </Slot>
       )}
       {guide && channel && (
@@ -598,7 +607,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
             state={state}
             live={liveOf(channel)}
             debug={debug}
-            note={stopText(channel.name, state, reason) ?? hopNote}
+            note={stopText(channel.name, state, reason, neverStarted) ?? warningNote ?? hopNote}
             compact
           />
         </Slot>
@@ -612,7 +621,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
             state={preview ? null : state}
             live={preview ? true : liveOf(named)}
             debug={preview ? null : debug}
-            note={preview ? null : hopNote}
+            note={preview ? null : (warningNote ?? hopNote)}
             band={size === 'banner'}
           />
         </Slot>

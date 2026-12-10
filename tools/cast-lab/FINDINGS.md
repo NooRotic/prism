@@ -95,6 +95,30 @@ faded (`opacity: 0`), as phase 2 builds it.
 - A YouTube live video played under Cast's layer (ready 1.6 s, playing 4 s, 720p) for 15 minutes until its stream ended
   (`ended`).
 
+## 9. The content warning (to run)
+
+A Twitch channel with content classification labels opens on Twitch's own screen, which asks the viewer to click to start
+watching. On the TV the remote never reaches it: OK opens PRISM's guide (the owner, 2026-12-06). PRISM's TV page now says
+so (spec `docs/superpowers/specs/2026-12-06-tv-twitch-content-warning-design.md`). This run tries two ways past it, on a
+channel that shows the screen (one marked "⚠ Content warning" in the TV's guide).
+
+**Try 1, test 9 (OK gives the keys to Twitch's frame).** Log, for each:
+- Does OK, once the frame has the keys, press "Start watching"? Do the arrows move between Twitch's buttons first?
+- Does the stream start (`VIDEO_PLAY`, `playing`)?
+- Does Back come back to the page (`window focus` in the log), or does it leave the app? Where do keys go after the page
+  takes them back at 45 s?
+
+**Try 2, a system pointer (no code).** Install an Android TV mouse-toggle app on the Chromecast, cast PRISM's own TV page
+on the warned channel, and log:
+- Does the pointer show over the Cast receiver at all?
+- Does a tap on "Start watching" start the stream?
+
+**Both:** tune the same channel again afterwards. Is the consent remembered on this TV? And does a channel whose only label
+is "Mature-rated game" bring the screen up (the TV counts any label as a warning)?
+
+If either way works, a follow-up changes the TV's words; for try 1 it also changes what OK does on a warned channel that has
+not started.
+
 ## Rules for PRISM's TV page
 
 1. Stack an embed above `touch-controls`; never hide the layer.
