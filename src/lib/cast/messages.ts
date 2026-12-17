@@ -33,7 +33,7 @@ export const TV_KINDS: ChannelKind[] = ['hls', 'dash', 'twitch', 'twitch-vod', '
 /** Entries per list in a `lists` message: about 20 KB, well under Cast's 64 KB. */
 export const MAX_LIST = 200
 /** The extra messages a TV can say it takes, in its caps; a sender sends one only to a TV that names it. */
-export const TV_ACCEPTS = ['twitch-sign-in'] as const
+export const TV_ACCEPTS = ['twitch-sign-in', 'forget'] as const
 export type TvAccept = (typeof TV_ACCEPTS)[number]
 
 /** TV to PRISM: what is on. A phase 1 TV sends only v, type, id, name and state. */
@@ -109,8 +109,17 @@ export interface TwitchSignInMessage {
   token: string | null
 }
 
+/**
+ * PRISM to TV: the viewer took their account off this TV. Everything this computer gave of it goes: the sign-in, the live list
+ * the TV fetched with it, and the two lists it sent. What plays goes on. Sent only to a TV whose caps accept it.
+ */
+export interface ForgetMessage {
+  v: 1
+  type: 'forget'
+}
+
 /** Everything the TV accepts from PRISM on the namespace. */
-export type ToTv = ContextMessage | WatchMessage | ListsMessage | KeyMessage | ControlMessage | TwitchSignInMessage
+export type ToTv = ContextMessage | WatchMessage | ListsMessage | KeyMessage | ControlMessage | TwitchSignInMessage | ForgetMessage
 
 /** PRISM to TV: the viewer's stars changed. */
 export interface ContextMessage {
@@ -372,6 +381,7 @@ export function parseToTv(raw: unknown): ToTv | null {
     const { token } = rec
     return token === null || (typeof token === 'string' && TOKEN_PATTERN.test(token)) ? { v: 1, type: 'twitch-sign-in', token } : null
   }
+  if (rec.type === 'forget') return { v: 1, type: 'forget' }
   return null
 }
 

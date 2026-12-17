@@ -235,6 +235,94 @@ describe('newest wins', () => {
   })
 })
 
+describe('forget', () => {
+  const from = (...ids: string[]) => (senderId: string) => ids.includes(senderId)
+  const logins = () => signIn.view().own?.entries.map((e) => e.login)
+  async function signedInFrom(sender: string, token = T1) {
+    followed.push(live(['vio']))
+    channels.push(channelsAnswer(channel('vio', ['MatureGame'])))
+    signIn.give(token, sender)
+    await flush()
+  }
+
+  it('from the giver, drops the sign-in, its list, its ids and its content warnings, and calls Twitch no more', async () => {
+    await signedInFrom('s1')
+    expect(hasWarning(signIn.view(), 'vio')).toBe(true)
+    signIn.forget(from('s1'))
+    expect(signIn.view()).toMatchObject({ signedIn: false, user: null, own: null, failing: false })
+    expect(signIn.view().ids.size).toBe(0)
+    expect(signIn.view().warnings.size).toBe(0)
+    const before = calls.length
+    await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS)
+    expect(calls).toHaveLength(before)
+  })
+
+  it('from another computer, changes nothing', async () => {
+    await signedInFrom('s1')
+    signIn.forget(from('s2'))
+    expect(signIn.view().signedIn).toBe(true)
+    expect(logins()).toEqual(['vio'])
+  })
+
+  it('clears the list a sign-out, or Twitch, left behind', async () => {
+    await signedInFrom('s1')
+    signIn.give(null, 's1')
+    expect(logins()).toEqual(['vio'])
+    signIn.forget(from('s1'))
+    expect(signIn.view().own).toBeNull()
+  })
+
+  it('cancels a check still on its way, so its answer signs nobody in', async () => {
+    const a = held()
+    validates.push(a.promise)
+    signIn.give(T1, 's1')
+    signIn.forget(from('s1'))
+    a.give(good())
+    await flush()
+    expect(signIn.view().signedIn).toBe(false)
+    expect(followedCalls()).toHaveLength(0)
+  })
+
+  it('leaves an account that took over since', async () => {
+    await signedInFrom('s1')
+    validates.push(good('U2'))
+    followed.push(live(['cleo']))
+    signIn.give(T2, 's2')
+    await flush()
+    signIn.forget(from('s1'))
+    expect(signIn.view()).toMatchObject({ signedIn: true, user: 'U2' })
+    expect(logins()).toEqual(['cleo'])
+  })
+
+  it('knows the same account by the computer that gave it last', async () => {
+    await signedInFrom('s1')
+    signIn.give(T2, 's2')
+    await flush()
+    signIn.forget(from('s1'))
+    expect(logins()).toEqual(['vio'])
+    signIn.forget(from('s2'))
+    expect(signIn.view()).toMatchObject({ signedIn: false, own: null })
+  })
+
+  it('takes the same account again at once afterwards, list and all', async () => {
+    await signedInFrom('s1')
+    signIn.forget(from('s1'))
+    await signedInFrom('s1')
+    expect(signIn.view().signedIn).toBe(true)
+    expect(logins()).toEqual(['vio'])
+  })
+
+  it('tells the page once, with nothing half gone', async () => {
+    await signedInFrom('s1')
+    const seen: SignInView[] = []
+    signIn.subscribe(() => seen.push(signIn.view()))
+    signIn.forget(from('s1'))
+    expect(seen).toHaveLength(1)
+    signIn.forget(from('s1'))
+    expect(seen).toHaveLength(1)
+  })
+})
+
 describe('fetching', () => {
   it('fetches every 60 s', async () => {
     signIn.give(T1, 's1')

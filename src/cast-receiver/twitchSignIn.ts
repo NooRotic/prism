@@ -64,6 +64,12 @@ export interface HelixAnswer {
 
 export interface TwitchSignIn {
   give(token: string | null, from: string): void
+  /**
+   * A viewer took their account off the TV: the sign-in their computers gave goes, with checks still on their way, and the list,
+   * ids and content warnings fetched with it. `theirs` says whether a Cast sender is one of them. Unlike `give(null)` (signed
+   * out on the computer), no list is left behind.
+   */
+  forget(theirs: (senderId: string) => boolean): void
   /** A Twitch channel answered offline: one early fetch if the last started over 30 s ago. */
   wentOffline(): void
   /**
@@ -139,6 +145,8 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
   const checking = new Map<number, { from: string; retry: ReturnType<typeof setTimeout> | null }>()
   /** Whose list `own` is: a different account's is not shown as this one's. */
   let ownUser: string | null = null
+  /** The computer whose sign-in fetched `own` (the last one, for an account handed over again): it can outlast that sign-in. */
+  let ownFrom: string | null = null
   let fetchingFor: InUse | null = null
   let lastFetchAt = -Infinity
   let fetchTimer: ReturnType<typeof setTimeout> | null = null
@@ -222,6 +230,7 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
 
   function take(next: InUse): void {
     inUse = next
+    ownFrom = next.from
     stopTimers()
     // The same account's list, fetched well under 30 s ago, waits for its minute: hand-overs never fetch more than twice a minute.
     const fresh = ownUser === next.userId && !current.failing && now() - lastFetchAt <= EARLY_FLOOR_MS
@@ -346,15 +355,20 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     }
   }
 
+  /** Checks of these computers' tokens, on their way or waiting for another try, come to nothing. */
+  function cancelChecks(theirs: (senderId: string) => boolean): void {
+    for (const [n, waiting] of checking) {
+      if (!theirs(waiting.from)) continue
+      if (waiting.retry) clearTimeout(waiting.retry)
+      checking.delete(n)
+    }
+  }
+
   return {
     give(token, from) {
       if (disposed) return
       if (token === null) {
-        for (const [n, waiting] of checking) {
-          if (waiting.from !== from) continue
-          if (waiting.retry) clearTimeout(waiting.retry)
-          checking.delete(n)
-        }
+        cancelChecks((senderId) => senderId === from)
         if (inUse?.from === from) drop()
         return
       }
@@ -384,6 +398,18 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
         })
       }
       attempt(0)
+    },
+    forget(theirs) {
+      if (disposed) return
+      cancelChecks(theirs)
+      // `own` is always the list of the sign-in in use, or of the last one: both came from the same computer.
+      if (ownFrom === null || !theirs(ownFrom)) return
+      inUse = null
+      fetchingFor = null
+      ownUser = null
+      ownFrom = null
+      stopTimers()
+      set({ signedIn: false, failing: false, user: null, own: null, ids: new Map(), warnings: new Map() })
     },
     wentOffline() {
       if (!inUse || now() - lastFetchAt <= EARLY_FLOOR_MS) return

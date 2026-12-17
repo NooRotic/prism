@@ -87,6 +87,7 @@ function fakeSignIn(start: Partial<SignInView> = {}) {
   const listeners = new Set<() => void>()
   const signIn = {
     give: vi.fn(),
+    forget: vi.fn<TwitchSignIn['forget']>(),
     wentOffline: vi.fn(),
     lookUp: vi.fn(),
     helix: vi.fn(async () => ({ status: 0, body: null })),
@@ -1095,6 +1096,86 @@ describe('Twitch and YouTube on the TV', () => {
       set({ given: true, signedIn: true, own: { entries: OWN, at: Date.now() } })
       wait(250)
       expect(banner()).toHaveTextContent(/Twitch Live: TV, \d+ s/)
+    })
+  })
+
+  describe('when a computer takes its account off the TV', () => {
+    const FORGET: ToTv = { v: 1, type: 'forget' }
+    const BUNNY: ToTv = { v: 1, type: 'lists', youtube: [{ videoId: 'aqz-KE-bpKQ', name: 'Big Buck Bunny', live: false, logo: null }] }
+    const label = () => document.querySelector('.tv-guide-label')?.textContent ?? ''
+    /** Every group of the guide, from the one it opens on round to it again. */
+    function groupsInGuide(): string[] {
+      press('Enter')
+      const names = [label()]
+      for (press('ArrowRight'); label() !== names[0]; press('ArrowRight')) names.push(label())
+      press('BrowserBack')
+      return names.sort()
+    }
+
+    it('both lists it sent go, Up and Down fall back to the streams, and the picture plays on', async () => {
+      await open()
+      send(LISTS, 'laptop')
+      send(BUNNY, 'laptop')
+      send(watch(TWITCH('denims')), 'laptop')
+      expect(groupsInGuide()).toEqual(['All', 'Fun', 'News', 'Twitch Live', 'YouTube'])
+      send(FORGET, 'laptop')
+      expect(groupsInGuide()).toEqual(['All', 'Fun', 'News'])
+      expect(twitch.engine.load).toHaveBeenCalledTimes(1)
+      expect(twitch.engine.stop).not.toHaveBeenCalled()
+      press('ArrowDown')
+      wait(1000)
+      expect(loads.map((stream) => stream.name)).toEqual(['News One'])
+    })
+
+    it('another viewer’s lists stay', async () => {
+      await open()
+      send(LISTS, 'laptop')
+      send(BUNNY, 'phone')
+      send(watch(TWITCH('denims')), 'laptop')
+      send(FORGET, 'phone')
+      expect(groupsInGuide()).toEqual(['All', 'Fun', 'News', 'Twitch Live'])
+      send(BUNNY, 'phone')
+      send(FORGET, 'laptop')
+      expect(groupsInGuide()).toEqual(['All', 'Fun', 'News', 'YouTube'])
+    })
+
+    it('what a computer no longer connected left goes too: a reloaded page comes back as another sender', async () => {
+      await open(LIST, { connected: (senderId) => senderId !== 'laptop before the reload' })
+      send(LISTS, 'laptop before the reload')
+      send(BUNNY, 'phone')
+      send(watch(TWITCH('denims')), 'laptop')
+      send(FORGET, 'laptop')
+      expect(groupsInGuide()).toEqual(['All', 'Fun', 'News', 'YouTube'])
+    })
+
+    it('an open guide standing on Twitch Live moves to a list that is there', async () => {
+      await open()
+      send(LISTS, 'laptop')
+      send(watch(TWITCH('denims')), 'laptop')
+      press('Enter')
+      expect(highlighted()).toHaveTextContent('denims')
+      send(FORGET, 'laptop')
+      expect(highlighted()).toHaveTextContent(/News One|Sports Live|Retro Films/)
+      press('ArrowDown')
+      expect(highlighted()).toHaveTextContent(/News One|Sports Live|Retro Films/)
+    })
+
+    it('a guide with nothing left to list closes', async () => {
+      await open(null)
+      send(LISTS, 'laptop')
+      send(watch(TWITCH('denims')), 'laptop')
+      press('Enter')
+      expect(guide()).not.toBeNull()
+      send(FORGET, 'laptop')
+      expect(guide()).toBeNull()
+    })
+
+    it('the TV’s sign-in is told whose to forget: that computer’s, and those of computers gone', async () => {
+      const { signIn } = fakeSignIn({ given: true, signedIn: true })
+      await open(LIST, { twitch: signIn, connected: (senderId) => senderId !== 'gone' })
+      send(FORGET, 'laptop')
+      const theirs = signIn.forget.mock.calls[0][0]
+      expect(['laptop', 'gone', 'phone'].map(theirs)).toEqual([true, true, false])
     })
   })
 

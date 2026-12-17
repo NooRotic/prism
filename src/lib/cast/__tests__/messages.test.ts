@@ -208,6 +208,17 @@ describe('the Twitch sign-in', () => {
   })
 })
 
+describe('forget', () => {
+  it('is a bare message: anything sent with it is left out', () => {
+    expect(parseToTv({ v: 1, type: 'forget', token: 'abcdefghij0123456789abcdefghij' })).toEqual({ v: 1, type: 'forget' })
+    expect(parseToTv({ v: 2, type: 'forget' })).toBeNull()
+  })
+
+  it('is one of the messages a TV can say it takes', () => {
+    expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in', 'forget'] })?.accepts).toEqual(['twitch-sign-in', 'forget'])
+  })
+})
+
 describe('caps.accepts', () => {
   it('keeps only the messages PRISM knows', () => {
     expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in', 'other', 7] })).toEqual({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in'] })
