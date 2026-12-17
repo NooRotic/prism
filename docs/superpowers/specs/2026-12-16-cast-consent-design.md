@@ -1,6 +1,6 @@
 # Casting: ask before the TV gets the viewer's account
 
-Date: 2026-12-16. Status: waiting for the owner's approval. Follows `2026-12-03-tv-twitch-sign-in-design.md`.
+Date: 2026-12-16. Status: approved by the owner 2026-12-16 ("Approve, build it"). Follows `2026-12-03-tv-twitch-sign-in-design.md`.
 
 ## Why
 
