@@ -27,6 +27,15 @@ it('tells a TV viewer where the Cast button is', () => {
   expect(screen.getByText('To watch on your TV, open HLS / DASH in Chrome and press the Cast button')).toBeInTheDocument()
 })
 
+it('says how Twitch and YouTube get to the TV, and that the account only goes with a yes', () => {
+  render(<HelpPage />)
+  const text = document.body.textContent
+  expect(text).toContain('While it is casting, any Twitch or YouTube page in PRISM has a “Put this on the TV” button.')
+  expect(text).toContain('PRISM asks before it sends the TV your Twitch sign-in, live follows and Catch up queue.')
+  expect(text).toContain('“Take it off this TV”')
+  expect(text).toContain('Signing out of PRISM in another tab, or after the computer has left the TV, does not reach it.')
+})
+
 it('never loads Google’s receiver script', () => {
   render(<HelpPage />)
   expect(document.querySelector('script[src*="cast_receiver"]')).toBeNull()
