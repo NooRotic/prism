@@ -17,6 +17,7 @@ import { usePageView } from './hooks/usePageView'
 import { STORAGE_KEYS } from './config/storageKeys'
 import { isPlayerPagePath } from './lib/routes'
 
+import CastAccountProvider from './components/cast/CastAccountProvider'
 import CastLists from './components/cast/CastLists'
 import CastProvider from './components/cast/CastProvider'
 import AppRoutes from './AppRoutes'
@@ -76,6 +77,7 @@ function AppLayout() {
 
   return (
     <CastProvider>
+    <CastAccountProvider>
     <CastLists />
     <FloatingVideoProvider>
       <div className="min-h-screen bg-[var(--bg)] text-[var(--text-primary)]">
@@ -113,6 +115,7 @@ function AppLayout() {
         </RailGutter>
       </div>
     </FloatingVideoProvider>
+    </CastAccountProvider>
     </CastProvider>
   )
 }

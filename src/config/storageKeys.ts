@@ -82,6 +82,8 @@ export const STORAGE_KEYS = {
   LOCAL_PLAYER_VOLUME: 'prism_player_volume',
   /** The streams this viewer starred on the HLS / DASH page: a JSON array of their short ids (at most 1000). */
   LOCAL_FAVORITE_STREAMS: 'prism_favorite_streams',
+  /** Whether the viewer's account may go to the TV they cast to: JSON `{ share, account }`, the account being their Twitch user id or `none`. */
+  LOCAL_CAST_CONSENT: 'prism_cast_consent',
   /** Id of this browser tab, so a chat pop-out knows which tab owns it. Survives a reload. */
   SESSION_TAB_ID: 'prism_tab_id',
   /** The other site a deep link came from, kept by public/404.html across its redirect; the first page view takes it. */
