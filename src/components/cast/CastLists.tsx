@@ -8,16 +8,19 @@ import { useCastSignIn } from './useCastSignIn'
 
 /**
  * Takes the account off the TV when the viewer takes their yes back, in this tab or another: every tab that was sending it does
- * so for itself. Only the stored answer counts: signing out, or into another account, stops the sending and no more.
+ * so for itself. A TV this page connects to without a yes is told as well, once it has said what it takes: the yes may have been
+ * taken back while nothing was casting, and that TV plays on with the account. It drops only what this browser gave it. Only the
+ * stored answer counts: signing out, or into another account, stops the sending and no more.
  */
 function useCastForget(): void {
-  const { forget } = useCast()
+  const { forget, tvKinds } = useCast()
+  const heard = tvKinds !== null
   const yes = useSyncExternalStore(subscribeCastConsent, getCastConsent)?.share === true
   const was = useRef(yes)
   useEffect(() => {
-    if (was.current && !yes) forget()
+    if (!yes && (heard || was.current)) forget()
     was.current = yes
-  }, [yes, forget])
+  }, [yes, heard, forget])
 }
 
 /**

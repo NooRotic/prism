@@ -20,10 +20,12 @@ it('says what goes, where, for how long, and where to change it', () => {
   expect(box).toHaveAccessibleDescription(/^PRISM will send your Twitch sign-in/)
 })
 
-it('names only what there is', () => {
-  const { unmount } = show({ hasQueue: false })
-  expect(screen.getByRole('dialog')).toHaveTextContent('PRISM will send your Twitch sign-in and live follows to the TV you pick. They stay')
-  unmount()
+it('signed in without a queue, says that the yes covers one later: the answer is remembered', () => {
+  show({ hasQueue: false })
+  expect(screen.getByRole('dialog')).toHaveTextContent('PRISM will send your Twitch sign-in and live follows to the TV you pick, and your Catch up queue once you have one. They stay')
+})
+
+it('signed out, names only the queue', () => {
   show({ signedIn: false })
   expect(screen.getByRole('dialog')).toHaveTextContent('PRISM will send your Catch up queue to the TV you pick. It stays')
   expect(screen.getByRole('dialog')).not.toHaveTextContent('Twitch')

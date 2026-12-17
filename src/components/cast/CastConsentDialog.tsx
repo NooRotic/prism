@@ -16,14 +16,16 @@ interface CastConsentDialogProps {
 const PLAIN = 'rounded px-3 py-1.5 text-sm cursor-pointer'
 const PLAIN_STYLE = { color: 'var(--text-secondary)', background: 'none', border: '1px solid var(--border)' } as const
 
-function whatGoes(signedIn: boolean, hasQueue: boolean): string {
-  if (!signedIn) return 'Catch up queue'
-  return hasQueue ? 'Twitch sign-in, live follows and Catch up queue' : 'Twitch sign-in and live follows'
+/** What goes, and where. The answer is remembered, so a queue the viewer does not have yet is named too: it would go later. */
+function whatGoes(signedIn: boolean, hasQueue: boolean, where: string): string {
+  if (!signedIn) return `Catch up queue to ${where}`
+  if (hasQueue) return `Twitch sign-in, live follows and Catch up queue to ${where}`
+  return `Twitch sign-in and live follows to ${where}, and your Catch up queue once you have one`
 }
 
 /**
  * Asks before anything of the viewer's account goes to a TV (spec 2026-12-16-cast-consent-design.md): before the picker, or
- * while casting without it. It names only what there is to send. Not closed by a click beside it: the second click of a double
+ * while casting without it. It names everything a yes covers. Not closed by a click beside it: the second click of a double
  * click on the Cast button would land there.
  */
 export default function CastConsentDialog({ signedIn, hasQueue, device, onAnswer, onCancel }: CastConsentDialogProps) {
@@ -50,7 +52,7 @@ export default function CastConsentDialog({ signedIn, hasQueue, device, onAnswer
           {device === null ? 'Cast to a TV' : `Use my ${mine} on this TV`}
         </h2>
         <div id={`${id}-text`} className="flex flex-col gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          <p style={{ color: 'var(--text-primary)' }}>{`PRISM will send your ${whatGoes(signedIn, hasQueue)} to ${device ?? 'the TV you pick'}. `}</p>
+          <p style={{ color: 'var(--text-primary)' }}>{`PRISM will send your ${whatGoes(signedIn, hasQueue, device ?? 'the TV you pick')}. `}</p>
           <p>{`${signedIn ? 'They stay' : 'It stays'} there until you stop casting or the TV closes PRISM. `}</p>
           <p>PRISM remembers your answer. You can change it under Accounts.</p>
         </div>

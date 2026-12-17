@@ -14,7 +14,7 @@ import { idleAction } from './idle'
 import type { Raid, RaidStatus, RaidWatch } from './raids'
 import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
 import { debugLine, failureText, qualityLabel, signInLine, stopText, WARNING_WORD } from './tvText'
-import { hasWarning, twitchLiveFrom, type SignInView, type TwitchSignIn } from './twitchSignIn'
+import { hasWarning, sameGiver, twitchLiveFrom, type Giver, type SignInView, type TwitchSignIn } from './twitchSignIn'
 import { useChannelList } from './useChannelList'
 import { useQrStyle } from './useQrStyle'
 
@@ -53,14 +53,11 @@ export interface TvAppProps {
   twitch?: TwitchSignIn
   /** Makes the raid watch, once, with the TV's own hop; without it, a raid is not followed. */
   raids?: (onRaid: (raid: Raid) => void) => RaidWatch
-  /** Whether a Cast sender is still connected. A page that reloads comes back as another sender, so what the first one left has nobody to take it back. */
-  connected?: (senderId: string) => boolean
 }
 
-/** A list a computer sent, with the Cast sender it came from. */
-interface Sent<T> {
+/** A list a computer sent, with the Cast sender it came from and the name of its browser, if it gave one. */
+interface Sent<T> extends Giver {
   entries: T[]
-  from: string
 }
 
 /** The channel a raid moved the TV to, who raided, whether it has had its one new player, and whether it has played. */
@@ -84,7 +81,6 @@ const NEVER_SIGNED_IN: TwitchSignIn = {
   dispose: () => {},
 }
 const NO_YOUTUBE: YoutubeListEntry[] = []
-const ALWAYS = () => true
 
 /** A panel in its squeeze-back box, or where its own styles put it when the picture is full. */
 function Slot({ rect, children }: { rect: Rect | undefined; children: ReactNode }) {
@@ -115,7 +111,7 @@ const seekableKind = (channel: CastChannel | null): boolean => channel?.kind ===
 const platformOf = (channel: CastChannel): string | null => (channel.kind === 'twitch' || channel.kind === 'twitch-vod' ? 'Twitch' : channel.kind === 'youtube' ? 'YouTube' : null)
 
 /** PRISM on the TV: the picture is one of three players; everything PRISM draws, and the remote, is here. */
-export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEVER_SIGNED_IN, raids, connected = ALWAYS }: TvAppProps) {
+export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEVER_SIGNED_IN, raids }: TvAppProps) {
   const [tuner] = useState(() => createTuner(engines, () => performance.now()))
   const view = useSyncExternalStore(tuner.subscribe, tuner.view)
   const { list, refreshIfOld } = useChannelList()
@@ -341,18 +337,17 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
         quietSince.current = performance.now()
         const at = performance.now()
         if (message.type === 'context') setFavorites(message.favorites)
-        else if (message.type === 'twitch-sign-in') twitch.give(message.token, senderId)
+        else if (message.type === 'twitch-sign-in') twitch.give(message.token, senderId, message.browser)
         else if (message.type === 'lists') {
-          const { twitchLive: sentLive, youtube } = message
-          if (sentLive) setSentTwitch({ entries: sentLive, at: Date.now(), from: senderId })
-          if (youtube) setSentYoutube({ entries: youtube, from: senderId })
+          const { twitchLive: sentLive, youtube, browser } = message
+          if (sentLive) setSentTwitch({ entries: sentLive, at: Date.now(), from: senderId, browser })
+          if (youtube) setSentYoutube({ entries: youtube, from: senderId, browser })
         } else if (message.type === 'forget') {
-          const theirs = (id: string) => id === senderId || !connected(id)
-          twitch.forget(theirs)
-          setSentTwitch((sent) => (sent && theirs(sent.from) ? null : sent))
-          setSentYoutube((sent) => (sent && theirs(sent.from) ? null : sent))
-        }
-        else if (message.type === 'watch') {
+          const asking: Giver = { from: senderId, browser: message.browser }
+          twitch.forget(senderId, message.browser)
+          setSentTwitch((sent) => (sent && sameGiver(sent, asking) ? null : sent))
+          setSentYoutube((sent) => (sent && sameGiver(sent, asking) ? null : sent))
+        } else if (message.type === 'watch') {
           tuner.tune(message.channel)
           handle({ type: 'taken' }, at)
         } else if (message.type === 'control') tuner.control(message.action, message.value)
@@ -368,7 +363,7 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
           }
         }
       }),
-    [onMessage, tuner, handle, twitch, connected],
+    [onMessage, tuner, handle, twitch],
   )
 
   useLayoutEffect(() => {

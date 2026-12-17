@@ -1,6 +1,7 @@
 import { STORAGE_KEYS } from '../../../config/storageKeys'
 import { resetFavoritesCache, setFavorite } from '../../favorites'
 import { getPlaybackSnapshot } from '../../playbackLog'
+import { resetCastBrowser } from '../castBrowser'
 import { createCastSender } from '../castSender'
 import { CAST_NAMESPACE, type CastStream, type EmbedChannel } from '../messages'
 import { installFakeCast, type FakeCast } from './fakeCast'
@@ -565,6 +566,11 @@ describe('the Twitch sign-in', () => {
 })
 
 describe('taking the account off the TV', () => {
+  const ME = '0123456789abcdef0123456789abcdef'
+  beforeEach(() => {
+    localStorage.setItem(STORAGE_KEYS.LOCAL_CAST_BROWSER, ME)
+    resetCastBrowser()
+  })
   const TOKEN = 'abcdefghij0123456789abcdefghij'
   const LIVE = { login: 'vio', name: 'vio', game: null, logo: null }
   const OLD_TV = { v: 1, type: 'caps', tv: 2, kinds: ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube'], accepts: ['twitch-sign-in'] }
@@ -584,14 +590,14 @@ describe('taking the account off the TV', () => {
     const sender = await sharing(TV)
     sender.forget()
     sender.signIn(null)
-    expect(said()).toEqual([{ v: 1, type: 'forget' }])
+    expect(said()).toEqual([{ v: 1, type: 'forget', browser: ME }])
   })
 
   it('is the old sign-out to a TV that does not, if it was given a token', async () => {
     const sender = await sharing(OLD_TV)
     sender.forget()
     sender.signIn(null)
-    expect(said()).toEqual([{ v: 1, type: 'twitch-sign-in', token: null }])
+    expect(said()).toEqual([{ v: 1, type: 'twitch-sign-in', token: null, browser: ME }])
     fake.sendMessage.mockClear()
     sender.forget()
     expect(said()).toEqual([])
@@ -622,7 +628,7 @@ describe('taking the account off the TV', () => {
     fake.sendMessage.mockClear()
     sender.signIn(TOKEN)
     sender.sendLists({ twitchLive: [LIVE] })
-    expect(said()).toEqual([{ v: 1, type: 'twitch-sign-in', token: TOKEN }, { v: 1, type: 'lists', twitchLive: [LIVE] }])
+    expect(said()).toEqual([{ v: 1, type: 'twitch-sign-in', token: TOKEN, browser: ME }, { v: 1, type: 'lists', twitchLive: [LIVE], browser: ME }])
   })
 
   it('does nothing without a TV', () => {

@@ -43,7 +43,8 @@ PRISM remembers your answer. You can change it under Accounts.
 [ Cast with my account ]   [ Cast without it ]   Cancel
 ```
 
-- It names only what there is: signed out with a queue, it says "your Catch up queue". With nothing to send there is no overlay.
+- It names everything a yes covers: signed out with a queue, "your Catch up queue"; signed in without one, it adds "and your Catch
+  up queue once you have one", as the remembered yes would send it later. With nothing to send there is no overlay.
 - Either Cast button remembers the answer and opens Chrome's picker from that same click. Cancel and Esc remember nothing.
 - From then on the Cast button goes straight to the picker.
 
@@ -62,9 +63,12 @@ with **Ask me again**. That is how a remembered yes is undone before casting at 
 - **The gate** is in `CastLists`: the token and both lists reach the cast sender only with a yes for the account in use. So a cast
   from Chrome's own menu, a joined TV and a reload follow the remembered answer, and with no answer send nothing.
 - **Take it off this TV** forgets the answer, so the next cast asks. Every tab that was sharing then sends the TV a new message,
-  `forget`. Pressing "Ask me again" while casting does the same.
-- **On the TV**, `forget` from a sender drops the sign-in it gave, the live list fetched with it, and the two lists it sent. Another
+  `forget`. Pressing "Ask me again" while casting does the same. A page that connects to a TV with no yes stored says `forget`
+  too, once, when the TV has said what it takes: the yes may have been taken back while nothing was casting, and the TV plays on.
+- **On the TV**, `forget` drops the sign-in that browser gave, the live list fetched with it, and the two lists it sent. Another
   viewer's stay. The picture plays on; Up and Down fall back to the streams, raids stop.
+- **Which browser:** a reloaded page or another tab is a new Cast sender, so the sign-in, the lists and `forget` carry a random name
+  for the browser (`src/lib/cast/castBrowser.ts`, in localStorage), told only to the TV.
 - **Versions:** the TV names `forget` in its `caps`. A page talking to an older TV sends the old sign-out (`token: null`) instead,
   which leaves the last lists there. An older page ignores the new name. So the TV is uploaded first.
 - **Signing out** of Twitch does what it does today: the TV drops the sign-in and keeps its last list.
@@ -83,7 +87,7 @@ with **Ask me again**. That is how a remembered yes is undone before casting at 
 
 ## Checks
 
-Tests first for each part: the store, the overlay (names only what there is, focus, Esc), the gate (no answer sends nothing; other
+Tests first for each part: the store, the overlay (names everything a yes covers, focus, Esc), the gate (no answer sends nothing; other
 account sends nothing), `forget` on both sides and against an older TV, two senders on one TV, a guide open on Twitch Live when its
 list goes, and the Catch up rule. Then in the browser: the overlay on the HLS page and at 375 px. The TV half goes to staging before
 prod, on the owner's word, with one round on the Gen 5: cast with the account, take it off with the guide open, cast without it.

@@ -73,7 +73,6 @@ function startOnTv(): void {
     leave: () => context.stop(),
     twitch,
     raids: raidsFor(twitch),
-    connected: (senderId) => context.getSenders().some((sender) => sender.id === senderId),
     onMessage: (listener) => {
       messageListeners.add(listener)
       return () => {

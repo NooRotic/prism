@@ -62,14 +62,22 @@ export interface HelixAnswer {
   body: unknown
 }
 
+/** Who gave the TV something: the Cast sender (one page, until it reloads) and its browser's random name, if it said. */
+export interface Giver {
+  from: string
+  browser?: string
+}
+
+/** The same page, or another page of the same browser. */
+export const sameGiver = (a: Giver, b: Giver): boolean => a.from === b.from || (a.browser !== undefined && a.browser === b.browser)
+
 export interface TwitchSignIn {
-  give(token: string | null, from: string): void
+  give(token: string | null, from: string, browser?: string): void
   /**
-   * A viewer took their account off the TV: the sign-in their computers gave goes, with checks still on their way, and the list,
-   * ids and content warnings fetched with it. `theirs` says whether a Cast sender is one of them. Unlike `give(null)` (signed
-   * out on the computer), no list is left behind.
+   * A viewer's account may not be on the TV (any more): the sign-in their browser gave goes, with checks still on their way, and
+   * the list, ids and content warnings fetched with it. Unlike `give(null)` (signed out on the computer), no list is left behind.
    */
-  forget(theirs: (senderId: string) => boolean): void
+  forget(from: string, browser?: string): void
   /** A Twitch channel answered offline: one early fetch if the last started over 30 s ago. */
   wentOffline(): void
   /**
@@ -86,7 +94,7 @@ export interface TwitchSignIn {
 
 interface InUse {
   token: string
-  from: string
+  giver: Giver
   /** Which arrival this token was: a later good one replaces it, an earlier one never does. */
   seq: number
   clientId: string
@@ -141,12 +149,12 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
   let current: SignInView = NOT_SIGNED_IN
   let inUse: InUse | null = null
   let seq = 0
-  /** Checks still waiting for Twitch, by arrival: the sender that gave each token, and its next try when the last was unreadable. */
-  const checking = new Map<number, { from: string; retry: ReturnType<typeof setTimeout> | null }>()
+  /** Checks still waiting for Twitch, by arrival: who gave each token, and its next try when the last was unreadable. */
+  const checking = new Map<number, { giver: Giver; retry: ReturnType<typeof setTimeout> | null }>()
   /** Whose list `own` is: a different account's is not shown as this one's. */
   let ownUser: string | null = null
   /** The computer whose sign-in fetched `own` (the last one, for an account handed over again): it can outlast that sign-in. */
-  let ownFrom: string | null = null
+  let ownFrom: Giver | null = null
   let fetchingFor: InUse | null = null
   let lastFetchAt = -Infinity
   let fetchTimer: ReturnType<typeof setTimeout> | null = null
@@ -230,7 +238,7 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
 
   function take(next: InUse): void {
     inUse = next
-    ownFrom = next.from
+    ownFrom = next.giver
     stopTimers()
     // The same account's list, fetched well under 30 s ago, waits for its minute: hand-overs never fetch more than twice a minute.
     const fresh = ownUser === next.userId && !current.failing && now() - lastFetchAt <= EARLY_FLOOR_MS
@@ -355,27 +363,28 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
     }
   }
 
-  /** Checks of these computers' tokens, on their way or waiting for another try, come to nothing. */
-  function cancelChecks(theirs: (senderId: string) => boolean): void {
+  /** Checks of these givers' tokens, on their way or waiting for another try, come to nothing. */
+  function cancelChecks(theirs: (giver: Giver) => boolean): void {
     for (const [n, waiting] of checking) {
-      if (!theirs(waiting.from)) continue
+      if (!theirs(waiting.giver)) continue
       if (waiting.retry) clearTimeout(waiting.retry)
       checking.delete(n)
     }
   }
 
   return {
-    give(token, from) {
+    give(token, from, browser) {
       if (disposed) return
       if (token === null) {
-        cancelChecks((senderId) => senderId === from)
-        if (inUse?.from === from) drop()
+        cancelChecks((giver) => giver.from === from)
+        if (inUse?.giver.from === from) drop()
         return
       }
       if (!current.given) set({ given: true })
       seq += 1
       const n = seq
-      const waiting: { from: string; retry: ReturnType<typeof setTimeout> | null } = { from, retry: null }
+      const giver: Giver = { from, browser }
+      const waiting: { giver: Giver; retry: ReturnType<typeof setTimeout> | null } = { giver, retry: null }
       checking.set(n, waiting)
       /** Still worth checking: not cancelled by its sender, and no token that came later is in use. */
       const wanted = () => !disposed && checking.get(n) === waiting && !(inUse && inUse.seq > n)
@@ -394,13 +403,14 @@ export function createTwitchSignIn(fetchFn: FetchFn, now: () => number = () => D
           }
           checking.delete(n)
           if (answer.kind === 'refused') return // what the TV had stays
-          take({ token, from, seq: n, clientId: answer.clientId, userId: answer.userId, expiresAt: answer.expiresAt })
+          take({ token, giver, seq: n, clientId: answer.clientId, userId: answer.userId, expiresAt: answer.expiresAt })
         })
       }
       attempt(0)
     },
-    forget(theirs) {
+    forget(from, browser) {
       if (disposed) return
+      const theirs = (giver: Giver) => sameGiver(giver, { from, browser })
       cancelChecks(theirs)
       // `own` is always the list of the sign-in in use, or of the last one: both came from the same computer.
       if (ownFrom === null || !theirs(ownFrom)) return

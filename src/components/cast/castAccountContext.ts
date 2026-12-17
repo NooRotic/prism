@@ -9,7 +9,7 @@ export interface CastAccount {
   answer: CastAnswer
   /** Remembers the answer for the account in use. */
   remember(share: boolean): void
-  /** Forgets it: a TV that has the account loses it, and the next cast asks. */
+  /** Forgets it: a TV that has the account loses it, now or when this browser next casts to it, and the next cast asks. */
   askAgain(): void
 }
 

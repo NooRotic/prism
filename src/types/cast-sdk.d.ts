@@ -24,8 +24,6 @@ declare namespace cast.framework {
     start(options?: CastReceiverOptions): CastReceiverContext
     stop(): void
     setLoggerLevel(level: number): void
-    /** The computers and phones connected now. */
-    getSenders(): { id: string }[]
     addCustomMessageListener(namespace: string, listener: (event: { data: unknown; senderId: string }) => void): void
     sendCustomMessage(namespace: string, senderId: string | undefined, data: unknown): void
     addEventListener(type: string, listener: (event: { senderId?: string }) => void): void

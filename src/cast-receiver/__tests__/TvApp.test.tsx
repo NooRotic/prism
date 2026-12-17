@@ -1045,9 +1045,9 @@ describe('Twitch and YouTube on the TV', () => {
       const { signIn } = fakeSignIn()
       await open(LIST, { twitch: signIn })
       send({ v: 1, type: 'twitch-sign-in', token: TOKEN }, 'laptop')
-      expect(signIn.give).toHaveBeenCalledWith(TOKEN, 'laptop')
+      expect(signIn.give).toHaveBeenCalledWith(TOKEN, 'laptop', undefined)
       send({ v: 1, type: 'twitch-sign-in', token: null }, 'phone')
-      expect(signIn.give).toHaveBeenLastCalledWith(null, 'phone')
+      expect(signIn.give).toHaveBeenLastCalledWith(null, 'phone', undefined)
     })
 
     it('shows the TV’s own Twitch Live while its fetch works, whatever the computer sends', async () => {
@@ -1139,12 +1139,12 @@ describe('Twitch and YouTube on the TV', () => {
       expect(groupsInGuide()).toEqual(['All', 'Fun', 'News', 'YouTube'])
     })
 
-    it('what a computer no longer connected left goes too: a reloaded page comes back as another sender', async () => {
-      await open(LIST, { connected: (senderId) => senderId !== 'laptop before the reload' })
-      send(LISTS, 'laptop before the reload')
-      send(BUNNY, 'phone')
+    it('what the same browser sent before a reload goes too, and nothing of a viewer who has left', async () => {
+      await open()
+      send({ ...LISTS, browser: 'laptop-0123456789' } as ToTv, 'laptop before the reload')
+      send({ ...BUNNY, browser: 'phone-0123456789a' } as ToTv, 'phone, gone since')
       send(watch(TWITCH('denims')), 'laptop')
-      send(FORGET, 'laptop')
+      send({ ...FORGET, browser: 'laptop-0123456789' } as ToTv, 'laptop')
       expect(groupsInGuide()).toEqual(['All', 'Fun', 'News', 'YouTube'])
     })
 
@@ -1170,12 +1170,13 @@ describe('Twitch and YouTube on the TV', () => {
       expect(guide()).toBeNull()
     })
 
-    it('the TV’s sign-in is told whose to forget: that computer’s, and those of computers gone', async () => {
+    it('the TV’s sign-in is told whose to forget, as it was told whose it was', async () => {
       const { signIn } = fakeSignIn({ given: true, signedIn: true })
-      await open(LIST, { twitch: signIn, connected: (senderId) => senderId !== 'gone' })
-      send(FORGET, 'laptop')
-      const theirs = signIn.forget.mock.calls[0][0]
-      expect(['laptop', 'gone', 'phone'].map(theirs)).toEqual([true, true, false])
+      await open(LIST, { twitch: signIn })
+      send({ v: 1, type: 'twitch-sign-in', token: 'abcdefghij0123456789abcdefghij', browser: 'laptop-0123456789' }, 'laptop')
+      expect(signIn.give).toHaveBeenLastCalledWith('abcdefghij0123456789abcdefghij', 'laptop', 'laptop-0123456789')
+      send({ v: 1, type: 'forget', browser: 'laptop-0123456789' }, 'laptop again')
+      expect(signIn.forget.mock.calls).toEqual([['laptop again', 'laptop-0123456789']])
     })
   })
 

@@ -91,6 +91,28 @@ describe('remembering it', () => {
     expect(listener).toHaveBeenCalledTimes(3)
   })
 
+  it('sees what another tab did while this page was not listening, or was kept aside for the Back button', () => {
+    setCastConsent({ share: true, account: 'u1' })
+    subscribeCastConsent(() => {})()
+    localStorage.removeItem(KEY) // taken back elsewhere, and nothing here heard it
+    const listener = vi.fn()
+    const off = subscribeCastConsent(listener)
+    expect(getCastConsent()).toBeNull()
+    localStorage.setItem(KEY, '{"share":true,"account":"u1"}')
+    window.dispatchEvent(new Event('pageshow'))
+    expect(listener).toHaveBeenCalled()
+    expect(getCastConsent()).toEqual({ share: true, account: 'u1' })
+    off()
+  })
+
+  it('keeps an answer that is only in memory when it looks at storage again', () => {
+    setCastConsent({ share: true, account: NOT_LOADED })
+    const off = subscribeCastConsent(() => {})
+    window.dispatchEvent(new Event('pageshow'))
+    expect(getCastConsent()).toEqual({ share: true, account: NOT_LOADED })
+    off()
+  })
+
   it('holds until the page closes when storage is blocked', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked')

@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from '../../config/storageKeys'
 import { getFavorites, subscribeFavorites } from '../favorites'
+import { castBrowser } from './castBrowser'
 import {
   CAST_APP_ID,
   CAST_NAMESPACE,
@@ -72,8 +73,9 @@ export interface CastSender {
    */
   signIn(token: string | null): void
   /**
-   * The viewer took their account off the TV: it drops the sign-in and the lists this page gave it, and plays on. A TV from
-   * before this message is sent the old sign-out instead, which leaves its last lists there.
+   * The TV may not have the viewer's account (any more): it drops the sign-in and the lists this browser gave it, from this
+   * page or an earlier one, and plays on. A TV from before this message is sent the old sign-out instead, if this connection
+   * gave it a token, which leaves its last lists there.
    */
   forget(): void
   view(): CastView
@@ -178,7 +180,7 @@ export function createCastSender(): CastSender {
     const text = JSON.stringify(lists)
     if (text === listsSent) return
     listsSent = text
-    sendToTv({ v: 1, type: 'lists', ...lists })
+    sendToTv({ v: 1, type: 'lists', ...lists, browser: castBrowser() })
   }
 
   /** Every connection counts as newest: its TV gets the token once, then each new one, and a null after a sign-out. */
@@ -186,10 +188,10 @@ export function createCastSender(): CastSender {
     if (!session || !acceptsSignIn) return
     if (token !== null && token !== tokenSent) {
       tokenSent = token
-      sendToTv({ v: 1, type: 'twitch-sign-in', token })
+      sendToTv({ v: 1, type: 'twitch-sign-in', token, browser: castBrowser() })
     } else if (token === null && tokenSent !== null) {
       tokenSent = null
-      sendToTv({ v: 1, type: 'twitch-sign-in', token: null })
+      sendToTv({ v: 1, type: 'twitch-sign-in', token: null, browser: castBrowser() })
     }
   }
 
@@ -418,7 +420,7 @@ export function createCastSender(): CastSender {
       // A TV that has not said yet may have the lists already (they go as a page connects); one that knows no `forget` ignores it.
       if (acceptsForget === false) return sendSignIn()
       tokenSent = null
-      sendToTv({ v: 1, type: 'forget' })
+      sendToTv({ v: 1, type: 'forget', browser: castBrowser() })
     },
     view: () => view,
     subscribe(listener) {

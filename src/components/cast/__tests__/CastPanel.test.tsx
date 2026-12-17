@@ -119,7 +119,7 @@ describe("the viewer's account on this TV", () => {
     expect(off()).toBeNull()
     fireEvent.click(use() as HTMLElement)
     expect(mine.remember).not.toHaveBeenCalled()
-    expect(screen.getByRole('dialog')).toHaveTextContent('to Living room.')
+    expect(screen.getByRole('dialog')).toHaveTextContent('live follows to Living room, and your Catch up queue once you have one.')
     fireEvent.click(screen.getByRole('button', { name: 'Use my account' }))
     expect(mine.remember).toHaveBeenCalledExactlyOnceWith(true)
     expect(screen.queryByRole('dialog')).toBeNull()

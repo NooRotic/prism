@@ -2,7 +2,8 @@ import { act, render } from '@testing-library/react'
 import { STORAGE_KEYS } from '../../../config/storageKeys'
 import { useApp } from '../../../contexts/AppContext'
 import { useFollowedChannels } from '../../../hooks/useFollowedChannels'
-import { resetCastConsentCache, setCastConsent, SIGNED_OUT, type CastConsent } from '../../../lib/cast/castConsent'
+import { resetCastBrowser } from '../../../lib/cast/castBrowser'
+import { resetCastConsentCache, setCastConsent, SIGNED_OUT, subscribeCastConsent, type CastConsent } from '../../../lib/cast/castConsent'
 import { createCastSender } from '../../../lib/cast/castSender'
 import { CAST_NAMESPACE } from '../../../lib/cast/messages'
 import { installFakeCast, type FakeCast } from '../../../lib/cast/__tests__/fakeCast'
@@ -59,6 +60,7 @@ beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   resetCastConsentCache()
+  resetCastBrowser()
   document.head.innerHTML = ''
   fake = installFakeCast()
   auth(TOKEN, 'u1')
@@ -76,12 +78,58 @@ it('with a yes for this account, the TV gets the sign-in and both lists', () => 
 })
 
 it.each([
-  ['no answer', null],
-  ['a no', NO],
   ['a yes for another account', { share: true, account: 'u2' }],
   ['a yes given while signed out', { share: true, account: SIGNED_OUT }],
-] as const)('with %s, the TV gets nothing of the account', (_name, consent) => {
+] as const)('with %s, the TV is told nothing at all', (_name, consent) => {
   casting(consent)
+  expect(types()).toEqual([])
+})
+
+it.each([
+  ['no answer', null],
+  ['a no', NO],
+] as const)('with %s, the TV gets nothing of the account, and is told once to drop what this browser gave it before', (_name, consent) => {
+  casting(consent)
+  act(() => fake.message(CAPS)) // the TV says it twice per connection
+  expect(toTv()).toEqual([{ v: 1, type: 'forget', browser: localStorage.getItem(STORAGE_KEYS.LOCAL_CAST_BROWSER) }])
+})
+
+it('a yes taken back while no page was casting reaches the TV with the next cast, whatever is answered then', () => {
+  casting(YES)
+  act(() => fake.sessionEnded()) // the TV plays on with the account
+  fake.sendMessage.mockClear()
+  act(() => setCastConsent(null))
+  act(() => setCastConsent(NO))
+  expect(types()).toEqual([])
+  act(() => {
+    fake.sessionStarted('Living room')
+    fake.message(CAPS)
+  })
+  expect(types()).toEqual(['forget'])
+})
+
+it('back from a page outside the layout (/admin), a yes taken back meanwhile sends nothing, not even for a moment', () => {
+  setCastConsent(YES)
+  subscribeCastConsent(() => {})() // the layout was here, and left
+  localStorage.removeItem(STORAGE_KEYS.LOCAL_CAST_CONSENT) // another tab: nobody here heard it
+  const sender = createCastSender()
+  sender.load()
+  fake.sdkReady()
+  fake.castState('NOT_CONNECTED')
+  fake.sessionStarted('Living room')
+  fake.message(CAPS)
+  render(
+    <CastProvider sender={sender}>
+      <CastAccountProvider>
+        <CastLists />
+      </CastAccountProvider>
+    </CastProvider>,
+  )
+  expect(types()).toEqual(['forget'])
+})
+
+it('asks nothing of a TV from before the message', () => {
+  casting(NO, { ...CAPS, accepts: ['twitch-sign-in'] })
   expect(types()).toEqual([])
 })
 
@@ -98,14 +146,15 @@ it('taken back, here or in another tab, this tab tells the TV once and sends not
   casting(YES)
   fake.sendMessage.mockClear()
   answerElsewhere(null)
-  expect(toTv()).toEqual([{ v: 1, type: 'forget' }])
+  expect(types()).toEqual(['forget'])
   act(redraw)
+  expect(types()).toEqual(['forget'])
+  act(() => fake.sessionEnded())
   act(() => {
-    fake.sessionEnded()
     fake.sessionResumed('Living room')
     fake.message(CAPS)
   })
-  expect(toTv()).toEqual([{ v: 1, type: 'forget' }])
+  expect(types()).toEqual(['forget', 'forget']) // a new connection is told again, and gets nothing else
 })
 
 it('a yes that becomes a no is taken back too', () => {
@@ -120,7 +169,7 @@ it('signing out is not taking it back: the TV drops the sign-in and keeps its li
   fake.sendMessage.mockClear()
   auth(null, null)
   act(redraw)
-  expect(toTv()).toEqual([{ v: 1, type: 'twitch-sign-in', token: null }])
+  expect(toTv()).toEqual([expect.objectContaining({ type: 'twitch-sign-in', token: null })])
   act(() => {
     fake.sessionEnded()
     fake.sessionResumed('Bedroom')
@@ -131,12 +180,7 @@ it('signing out is not taking it back: the TV drops the sign-in and keeps its li
 
 it('a yes while casting sends it all at once', () => {
   casting(null)
+  fake.sendMessage.mockClear()
   act(() => setCastConsent(YES))
   expect(types().sort()).toEqual(['lists', 'twitch-sign-in'])
-})
-
-it('an answer that was never yes takes nothing off a TV another viewer may be using', () => {
-  casting(NO)
-  answerElsewhere(null)
-  expect(types()).toEqual([])
 })

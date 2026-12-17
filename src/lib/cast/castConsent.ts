@@ -23,6 +23,8 @@ export type CastAnswer = 'share' | 'keep' | 'ask' | 'wait'
 type Listener = () => void
 
 let current: CastConsent | null | undefined
+/** What is above could not be written down, so storage has no say in it. */
+let onlyHere = false
 const listeners = new Set<Listener>()
 
 function readStored(): CastConsent | null {
@@ -36,45 +38,67 @@ function readStored(): CastConsent | null {
   }
 }
 
-function writeStored(consent: CastConsent | null): void {
+/** Whether it could be written down. */
+function writeStored(consent: CastConsent | null): boolean {
   // Written down as "unknown", it would count for whoever signs in next: it waits in memory until the account is known.
-  if (consent?.account === NOT_LOADED) return
+  if (consent?.account === NOT_LOADED) return false
   try {
     if (consent === null) localStorage.removeItem(STORAGE_KEYS.LOCAL_CAST_CONSENT)
     else localStorage.setItem(STORAGE_KEYS.LOCAL_CAST_CONSENT, JSON.stringify(consent))
+    return true
   } catch {
-    /* storage blocked or full: the answer just is not remembered */
+    return false // storage blocked or full: the answer just is not remembered
   }
+}
+
+/** Reads storage again, for a page that may have missed what another tab did. An unchanged answer stays the same object. */
+function readAgain(): void {
+  if (onlyHere) return
+  const stored = readStored()
+  if (current === undefined || stored?.share !== current?.share || stored?.account !== current?.account) current = stored
 }
 
 function notify(): void {
   for (const listener of [...listeners]) listener()
 }
 
-/** The stored answer, whoever it was given for. The same object until it changes, so it is safe to use as a store snapshot. */
+/**
+ * The stored answer, whoever it was given for. The same object until it changes, so it is safe to use as a store snapshot. With
+ * nobody subscribed, what other tabs did went unheard, so it is read again: coming back from a page outside the layout must not
+ * send the account on a yes taken back meanwhile.
+ */
 export function getCastConsent(): CastConsent | null {
-  if (current === undefined) current = readStored()
-  return current
+  if (current === undefined || listeners.size === 0) readAgain()
+  return current ?? null
 }
 
 /** Remembers an answer; null forgets it, so the next cast asks. */
 export function setCastConsent(next: CastConsent | null): void {
   current = next
-  writeStored(next)
+  onlyHere = !writeStored(next)
   notify()
 }
 
 export function subscribeCastConsent(listener: Listener): () => void {
+  if (listeners.size === 0) readAgain()
   listeners.add(listener)
   const onStorage = (event: StorageEvent) => {
     if (event.key !== null && event.key !== STORAGE_KEYS.LOCAL_CAST_CONSENT) return
-    current = readStored() // answered, or taken back, in another tab
+    onlyHere = false
+    readAgain() // answered, or taken back, in another tab
+    listener()
+  }
+  // A page kept aside for the Back button hears no other tab while it is away.
+  const onShow = () => {
+    readAgain()
     listener()
   }
   window.addEventListener('storage', onStorage)
+  window.addEventListener('pageshow', onShow)
   return () => {
     listeners.delete(listener)
     window.removeEventListener('storage', onStorage)
+    window.removeEventListener('pageshow', onShow)
   }
 }
 
@@ -88,5 +112,6 @@ export function castAnswer(consent: CastConsent | null, account: string): CastAn
 /** Forgets what was read from storage. For tests. */
 export function resetCastConsentCache(): void {
   current = undefined
+  onlyHere = false
   notify()
 }
