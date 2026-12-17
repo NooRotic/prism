@@ -563,3 +563,79 @@ describe('the Twitch sign-in', () => {
     expect(fake.sendMessage).not.toHaveBeenCalled()
   })
 })
+
+describe('taking the account off the TV', () => {
+  const TOKEN = 'abcdefghij0123456789abcdefghij'
+  const LIVE = { login: 'vio', name: 'vio', game: null, logo: null }
+  const OLD_TV = { v: 1, type: 'caps', tv: 2, kinds: ['hls', 'dash', 'twitch', 'twitch-vod', 'youtube'], accepts: ['twitch-sign-in'] }
+  const TV = { ...OLD_TV, accepts: ['twitch-sign-in', 'forget'] }
+  const said = () => fake.sendMessage.mock.calls.filter(([namespace]) => namespace === CAST_NAMESPACE).map(([, data]) => data as { type: string; token?: string | null })
+
+  async function sharing(caps: object) {
+    const sender = await connected()
+    fake.message(caps)
+    sender.signIn(TOKEN)
+    sender.sendLists({ twitchLive: [LIVE] })
+    fake.sendMessage.mockClear()
+    return sender
+  }
+
+  it('is one message to a TV that takes it, and the sign-out that follows says nothing more', async () => {
+    const sender = await sharing(TV)
+    sender.forget()
+    sender.signIn(null)
+    expect(said()).toEqual([{ v: 1, type: 'forget' }])
+  })
+
+  it('is the old sign-out to a TV that does not, if it was given a token', async () => {
+    const sender = await sharing(OLD_TV)
+    sender.forget()
+    sender.signIn(null)
+    expect(said()).toEqual([{ v: 1, type: 'twitch-sign-in', token: null }])
+    fake.sendMessage.mockClear()
+    sender.forget()
+    expect(said()).toEqual([])
+  })
+
+  it('reaches a TV that has not yet said what it takes: its lists went as the page connected', async () => {
+    const sender = await sharing(TV)
+    fake.sessionEnded()
+    fake.sessionResumed('Living room')
+    expect(said().map((message) => message.type)).toEqual(['lists'])
+    sender.forget()
+    expect(said().map((message) => message.type)).toEqual(['lists', 'forget'])
+  })
+
+  it('leaves nothing for the next connection to send', async () => {
+    const sender = await sharing(TV)
+    sender.forget()
+    fake.sessionEnded()
+    fake.sendMessage.mockClear()
+    fake.sessionResumed('Living room')
+    fake.message(TV)
+    expect(said()).toEqual([])
+  })
+
+  it('sends the same token and lists again when the viewer says yes again', async () => {
+    const sender = await sharing(TV)
+    sender.forget()
+    fake.sendMessage.mockClear()
+    sender.signIn(TOKEN)
+    sender.sendLists({ twitchLive: [LIVE] })
+    expect(said()).toEqual([{ v: 1, type: 'twitch-sign-in', token: TOKEN }, { v: 1, type: 'lists', twitchLive: [LIVE] }])
+  })
+
+  it('does nothing without a TV', () => {
+    ready().forget()
+    expect(fake.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('lists taken back (null) are not sent to the next TV, and this one keeps what it has', async () => {
+    const sender = await sharing(TV)
+    sender.sendLists(null)
+    expect(said()).toEqual([])
+    fake.sessionEnded()
+    fake.sessionResumed('Living room')
+    expect(said()).toEqual([])
+  })
+})

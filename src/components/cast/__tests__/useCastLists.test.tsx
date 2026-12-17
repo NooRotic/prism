@@ -61,17 +61,17 @@ describe('useCastLists', () => {
   it('sends only to a TV that plays Twitch and YouTube', () => {
     follows([follow('vio', { isLive: true })])
     const old = castWith({ connected: true, tvKinds: null })
-    renderHook(() => useCastLists('u1'))
+    renderHook(() => useCastLists('u1', true))
     expect(old).not.toHaveBeenCalled()
     const fresh = castWith({ connected: true, tvKinds: [...TV_KINDS] })
-    renderHook(() => useCastLists('u1'))
+    renderHook(() => useCastLists('u1', true))
     expect(fresh).toHaveBeenCalledWith({ twitchLive: [{ login: 'vio', name: 'vio', game: null, logo: null }], youtube: [] })
   })
 
   it('sends again when the follows change', () => {
     follows([follow('vio', { isLive: true })])
     const sendLists = castWith({ connected: true, tvKinds: [...TV_KINDS] })
-    const { rerender } = renderHook(() => useCastLists('u1'))
+    const { rerender } = renderHook(() => useCastLists('u1', true))
     follows([follow('vio', { isLive: true }), follow('denims', { isLive: true })])
     rerender()
     expect(sendLists).toHaveBeenCalledTimes(2)
@@ -80,7 +80,7 @@ describe('useCastLists', () => {
   it('reads the queue again when Catch up saves it in another tab', () => {
     follows([])
     castWith({ connected: true, tvKinds: [...TV_KINDS] })
-    renderHook(() => useCastLists(null))
+    renderHook(() => useCastLists(null, true))
     const before = vi.mocked(readQueueSnapshot).mock.calls.length
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'prism_catchup_queue' }))
@@ -88,11 +88,61 @@ describe('useCastLists', () => {
     expect(vi.mocked(readQueueSnapshot).mock.calls.length).toBeGreaterThan(before)
   })
 
+  it('sends nothing while the account may not go to the TV, and takes back what the sender kept for the next one', () => {
+    follows([follow('vio', { isLive: true })])
+    const sendLists = castWith({ connected: true, tvKinds: [...TV_KINDS] })
+    const { rerender } = renderHook(({ share }) => useCastLists('u1', share), { initialProps: { share: false } })
+    expect(sendLists.mock.calls).toEqual([[null]])
+    rerender({ share: true })
+    expect(sendLists).toHaveBeenLastCalledWith({ twitchLive: [{ login: 'vio', name: 'vio', game: null, logo: null }], youtube: [] })
+    rerender({ share: false })
+    expect(sendLists).toHaveBeenLastCalledWith(null)
+  })
+
+  describe('a YouTube video the TV plays', () => {
+    const BUNNY = { id: 'aqz-KE-bpKQ', title: 'Big Buck Bunny', thumbnail: '' }
+    const onTv = (view: Partial<CastApi> = {}) => castWith({ connected: true, tvKinds: [...TV_KINDS], now: tvNow('aqz-KE-bpKQ', 'Big Buck Bunny', 'playing', { kind: 'youtube' }), ...view })
+    const sentHere = (videoId: string): Partial<CastApi> => ({ sent: { kind: 'youtube', videoId, name: 'Big Buck Bunny', live: false, logo: null, at: 0 } })
+    beforeEach(() => {
+      vi.useFakeTimers()
+      follows([])
+    })
+    afterEach(() => {
+      vi.mocked(readQueueSnapshot).mockReturnValue([])
+    })
+
+    it('counts as watched when this page put it on, account or not', () => {
+      onTv(sentHere('aqz-KE-bpKQ'))
+      renderHook(() => useCastLists(null, false))
+      vi.advanceTimersByTime(30_000)
+      expect(recordWatched).toHaveBeenCalledWith('aqz-KE-bpKQ')
+    })
+
+    it('counts when the TV took it from the queue this browser shares', () => {
+      onTv(sentHere('dQw4w9WgXcQ'))
+      vi.mocked(readQueueSnapshot).mockReturnValue([BUNNY])
+      renderHook(() => useCastLists(null, true))
+      vi.advanceTimersByTime(30_000)
+      expect(recordWatched).toHaveBeenCalledWith('aqz-KE-bpKQ')
+    })
+
+    it('does not when it is somebody else’s: not put on here, and not from a queue shared with the TV', () => {
+      onTv()
+      vi.mocked(readQueueSnapshot).mockReturnValue([BUNNY])
+      renderHook(() => useCastLists(null, false))
+      vi.advanceTimersByTime(60_000)
+      vi.mocked(readQueueSnapshot).mockReturnValue([])
+      renderHook(() => useCastLists(null, true))
+      vi.advanceTimersByTime(60_000)
+      expect(recordWatched).not.toHaveBeenCalled()
+    })
+  })
+
   it('records a YouTube video the TV has played for 30 s as watched, once', () => {
     vi.useFakeTimers()
     follows([])
-    castWith({ connected: true, tvKinds: [...TV_KINDS], now: tvNow('aqz-KE-bpKQ', 'Big Buck Bunny', 'playing', { kind: 'youtube' }) })
-    const { rerender } = renderHook(() => useCastLists(null))
+    castWith({ connected: true, tvKinds: [...TV_KINDS], now: tvNow('aqz-KE-bpKQ', 'Big Buck Bunny', 'playing', { kind: 'youtube' }), sent: { kind: 'youtube', videoId: 'aqz-KE-bpKQ', name: 'Big Buck Bunny', live: false, logo: null, at: 0 } })
+    const { rerender } = renderHook(() => useCastLists(null, true))
     vi.advanceTimersByTime(29_999)
     expect(recordWatched).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)

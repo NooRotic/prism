@@ -31,13 +31,14 @@ export function toLists(follows: EnrichedFollow[], queue: ContextItem[]): { twit
 /**
  * While casting to a TV that plays Twitch and YouTube, keep its lists up to date: on connecting, when the follows change
  * (the rail's store refreshes who is live every 60 s), and when Catch up saves its queue in another tab. Empty lists are
- * never sent (the sender drops them), so a signed-out computer never wipes the TV's.
+ * never sent (the sender drops them), so a signed-out computer never wipes the TV's. Nothing goes unless `share` is true: the
+ * viewer said yes for the account in use.
  */
-export function useCastLists(userId: string | null): void {
+export function useCastLists(userId: string | null, share: boolean): void {
   const cast = useCast()
   const { data } = useFollowedChannels(userId)
   const [queueSaved, setQueueSaved] = useState(0)
-  const { connected, tvKinds, sendLists, now } = cast
+  const { connected, tvKinds, sendLists, now, sent } = cast
   const playsEmbeds = connected && tvKinds !== null && tvKinds.includes('twitch')
 
   useEffect(() => {
@@ -49,19 +50,23 @@ export function useCastLists(userId: string | null): void {
   }, [])
 
   useEffect(() => {
+    if (!share) return sendLists(null)
     if (!playsEmbeds) return
     sendLists(toLists(data, readQueueSnapshot()))
-  }, [playsEmbeds, data, queueSaved, sendLists])
+  }, [share, playsEmbeds, data, queueSaved, sendLists])
 
-  // A YouTube video the TV keeps playing is recorded as watched once.
+  // A YouTube video the TV keeps playing is recorded as watched once, if it is this viewer's: put on from this page, or out of
+  // the queue this browser shares with the TV. A TV can be playing what somebody else in the room picked.
   const recorded = useRef<string | null>(null)
   const watching = now && now.kind === 'youtube' && now.state === 'playing' ? now.id : null
+  const putOnHere = sent?.kind === 'youtube' && sent.videoId === watching
   useEffect(() => {
     if (watching === null || watching === recorded.current) return
     const timer = setTimeout(() => {
+      if (!putOnHere && !(share && readQueueSnapshot().some((item) => item.id === watching))) return
       recorded.current = watching
       recordWatched(watching)
     }, WATCHED_AFTER_MS)
     return () => clearTimeout(timer)
-  }, [watching])
+  }, [watching, putOnHere, share])
 }
