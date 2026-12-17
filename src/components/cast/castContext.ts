@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 import { NO_CAST, type CastSender, type CastView } from '../../lib/cast/castSender'
 
 /** What the pages see of casting: how it stands, and what they can ask for. */
-export type CastApi = CastView & Pick<CastSender, 'load' | 'start' | 'tune' | 'togglePause' | 'stop' | 'clearEnded' | 'offer' | 'watch' | 'sendLists' | 'sendKey' | 'control' | 'signIn'>
+export type CastApi = CastView & Pick<CastSender, 'load' | 'start' | 'tune' | 'togglePause' | 'stop' | 'clearEnded' | 'offer' | 'watch' | 'sendLists' | 'sendKey' | 'control' | 'signIn' | 'forget'>
 
 const nothing = () => {}
 
@@ -20,6 +20,7 @@ export const CastContext = createContext<CastApi>({
   sendKey: nothing,
   control: nothing,
   signIn: nothing,
+  forget: nothing,
 })
 
 /** Casting, or (outside the layout, and in a page's tests) a working "no device anywhere". */

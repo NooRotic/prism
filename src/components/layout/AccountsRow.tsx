@@ -3,6 +3,7 @@ import { useApp } from '../../contexts/AppContext'
 import { useTwitchAuth } from '../../hooks/useTwitchAuth'
 import { useYoutubeAccount } from '../../hooks/useYoutubeAccount'
 import { importYoutubeSubscriptions } from '../../lib/youtubeImport'
+import { useCastAccount } from '../cast/castAccountContext'
 import { CountedNote } from '../ui/CountedNote'
 
 const TEXT = { fontFamily: 'var(--font-mono)', fontSize: '0.75rem', letterSpacing: '0.03em' } as const
@@ -21,6 +22,7 @@ function subscriptions(n: number): string {
  * YouTube: what the one-time import brought in and from which account, Import or Re-import, and a link to the
  * viewer's own YouTube history (watching here is recorded under whoever is signed in to youtube.com in this browser,
  * which PRISM cannot see). PRISM keeps no Google sign-in, so there is nothing to sign out of, and it never offers to.
+ * Casting: whether the account goes to the TV, once that was answered, and the way to be asked again.
  * Last, what is counted: this row is the one place on every page a visitor can find it.
  */
 export function AccountsRow({ showDebugToggle }: { showDebugToggle: boolean }) {
@@ -28,6 +30,7 @@ export function AccountsRow({ showDebugToggle }: { showDebugToggle: boolean }) {
     <div className="flex w-full flex-col gap-2 py-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-x-6">
       <TwitchAccount />
       <YoutubeAccount />
+      <CastingAnswer />
       {showDebugToggle && <DebugToggle />}
       <CountedNote className="w-full text-xs sm:text-right text-[var(--text-secondary)]" />
     </div>
@@ -139,6 +142,18 @@ function YoutubeAccount() {
           Import isn't set up in this build
         </span>
       )}
+    </Entry>
+  )
+}
+
+function CastingAnswer() {
+  const { signedIn, answer, askAgain } = useCastAccount()
+  if (answer !== 'share' && answer !== 'keep') return null
+  const mine = signedIn ? 'Your account' : 'Your Catch up queue'
+  return (
+    <Entry name="Casting">
+      <Who name="Casting" color={answer === 'share' ? 'var(--accent-green)' : 'var(--border-accent)'} detail={`${mine} ${answer === 'share' ? 'goes to the TV' : 'stays off the TV'}`} />
+      <ActionButton onClick={askAgain}>Ask me again</ActionButton>
     </Entry>
   )
 }

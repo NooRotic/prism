@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from '../../config/storageKeys'
 import { getFavorites, subscribeFavorites } from '../favorites'
+import { castBrowser } from './castBrowser'
 import {
   CAST_APP_ID,
   CAST_NAMESPACE,
@@ -57,8 +58,11 @@ export interface CastSender {
   offer(choice: (() => CastChoice | null) | null): void
   /** Put a Twitch channel, recording or YouTube video on the TV. Nothing happens while not connected. */
   watch(channel: EmbedChannel): void
-  /** The lists the TV surfs for Twitch and YouTube: an empty one is never sent, and an unchanged one not again. */
-  sendLists(lists: { twitchLive?: TwitchListEntry[]; youtube?: YoutubeListEntry[] }): void
+  /**
+   * The lists the TV surfs for Twitch and YouTube: an empty one is never sent, and an unchanged one not again. Null: there are
+   * none to send any more. This TV keeps what it has, and the next one gets nothing.
+   */
+  sendLists(lists: { twitchLive?: TwitchListEntry[]; youtube?: YoutubeListEntry[] } | null): void
   /** A key of the remote panel, as one press. */
   sendKey(key: RemoteKey): void
   /** Play, pause or seek what is on. */
@@ -68,6 +72,12 @@ export interface CastSender {
    * it changes; a null goes only to a TV this connection gave a token to. Signing out itself is the page's, unchanged.
    */
   signIn(token: string | null): void
+  /**
+   * The TV may not have the viewer's account (any more): it drops the sign-in and the lists this browser gave it, from this
+   * page or an earlier one, and plays on. A TV from before this message is sent the old sign-out instead, if this connection
+   * gave it a token, which leaves its last lists there.
+   */
+  forget(): void
   view(): CastView
   subscribe(listener: () => void): () => void
 }
@@ -131,6 +141,8 @@ export function createCastSender(): CastSender {
   let token: string | null = null
   let acceptsSignIn = false
   let tokenSent: string | null = null
+  /** Whether this connection's TV takes `forget`; null until it says what it takes. */
+  let acceptsForget: boolean | null = null
   const listeners = new Set<() => void>()
 
   function set(change: Partial<CastView>): void {
@@ -168,7 +180,7 @@ export function createCastSender(): CastSender {
     const text = JSON.stringify(lists)
     if (text === listsSent) return
     listsSent = text
-    sendToTv({ v: 1, type: 'lists', ...lists })
+    sendToTv({ v: 1, type: 'lists', ...lists, browser: castBrowser() })
   }
 
   /** Every connection counts as newest: its TV gets the token once, then each new one, and a null after a sign-out. */
@@ -176,10 +188,10 @@ export function createCastSender(): CastSender {
     if (!session || !acceptsSignIn) return
     if (token !== null && token !== tokenSent) {
       tokenSent = token
-      sendToTv({ v: 1, type: 'twitch-sign-in', token })
+      sendToTv({ v: 1, type: 'twitch-sign-in', token, browser: castBrowser() })
     } else if (token === null && tokenSent !== null) {
       tokenSent = null
-      sendToTv({ v: 1, type: 'twitch-sign-in', token: null })
+      sendToTv({ v: 1, type: 'twitch-sign-in', token: null, browser: castBrowser() })
     }
   }
 
@@ -193,6 +205,7 @@ export function createCastSender(): CastSender {
       if (caps) {
         // The TV says this twice per connection: the token still goes once.
         acceptsSignIn = caps.accepts?.includes('twitch-sign-in') ?? false
+        acceptsForget = caps.accepts?.includes('forget') ?? false
         set({ tvKinds: caps.kinds })
         return sendSignIn()
       }
@@ -210,6 +223,7 @@ export function createCastSender(): CastSender {
     markCasting(true)
     listsSent = null
     acceptsSignIn = false
+    acceptsForget = null
     tokenSent = null
     sendListsNow()
     set({ connected: true, connecting: false, rejoining: false, device: active.getCastDevice().friendlyName, endedBySelf: false, stoppedOn: null })
@@ -242,6 +256,7 @@ export function createCastSender(): CastSender {
     joining = null
     session = null
     acceptsSignIn = false
+    acceptsForget = null
     tokenSent = null
     unstar?.()
     unstar = null
@@ -380,6 +395,10 @@ export function createCastSender(): CastSender {
       sendToTv({ v: 1, type: 'watch', channel })
     },
     sendLists(next) {
+      if (next === null) {
+        lists = {}
+        return
+      }
       if (next.twitchLive && next.twitchLive.length > 0) lists = { ...lists, twitchLive: next.twitchLive }
       if (next.youtube && next.youtube.length > 0) lists = { ...lists, youtube: next.youtube }
       sendListsNow()
@@ -393,6 +412,15 @@ export function createCastSender(): CastSender {
     signIn(next) {
       token = next
       sendSignIn()
+    },
+    forget() {
+      token = null
+      lists = {}
+      listsSent = null
+      // A TV that has not said yet may have the lists already (they go as a page connects); one that knows no `forget` ignores it.
+      if (acceptsForget === false) return sendSignIn()
+      tokenSent = null
+      sendToTv({ v: 1, type: 'forget', browser: castBrowser() })
     },
     view: () => view,
     subscribe(listener) {

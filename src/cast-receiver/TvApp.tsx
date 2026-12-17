@@ -14,7 +14,7 @@ import { idleAction } from './idle'
 import type { Raid, RaidStatus, RaidWatch } from './raids'
 import { BOXES, boxStyle, pictureSize, type Panel, type Rect } from './squeeze'
 import { debugLine, failureText, qualityLabel, signInLine, stopText, WARNING_WORD } from './tvText'
-import { hasWarning, twitchLiveFrom, type SignInView, type TwitchSignIn } from './twitchSignIn'
+import { hasWarning, sameGiver, twitchLiveFrom, type Giver, type SignInView, type TwitchSignIn } from './twitchSignIn'
 import { useChannelList } from './useChannelList'
 import { useQrStyle } from './useQrStyle'
 
@@ -55,6 +55,11 @@ export interface TvAppProps {
   raids?: (onRaid: (raid: Raid) => void) => RaidWatch
 }
 
+/** A list a computer sent, with the Cast sender it came from and the name of its browser, if it gave one. */
+interface Sent<T> extends Giver {
+  entries: T[]
+}
+
 /** The channel a raid moved the TV to, who raided, whether it has had its one new player, and whether it has played. */
 interface Hop {
   channel: CastChannel
@@ -67,6 +72,7 @@ interface Hop {
 const NEVER_SIGNED_IN_VIEW: SignInView = { given: false, signedIn: false, user: null, own: null, failing: false, ids: new Map(), warnings: new Map() }
 const NEVER_SIGNED_IN: TwitchSignIn = {
   give: () => {},
+  forget: () => {},
   wentOffline: () => {},
   lookUp: () => {},
   helix: async () => ({ status: 0, body: null }),
@@ -113,8 +119,9 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
   const [group, setGroup] = useState<string | null>(null)
   const signIn = useSyncExternalStore(twitch.subscribe, twitch.view)
   /** The computer's last Twitch Live, with when it came: shown unless the TV's own fetch works (or is newer). */
-  const [sentTwitch, setSentTwitch] = useState<{ entries: TwitchListEntry[]; at: number } | null>(null)
-  const [youtubeList, setYoutubeList] = useState<YoutubeListEntry[]>(NO_YOUTUBE)
+  const [sentTwitch, setSentTwitch] = useState<(Sent<TwitchListEntry> & { at: number }) | null>(null)
+  const [sentYoutube, setSentYoutube] = useState<Sent<YoutubeListEntry> | null>(null)
+  const youtubeList = sentYoutube?.entries ?? NO_YOUTUBE
   // The same list keeps its identity from fetch to fetch, so an unchanged answer rebuilds nothing.
   const twitchLive = twitchLiveFrom(signIn, sentTwitch)
   const pushed = useMemo<PushedLists>(() => ({ twitchLive, youtube: youtubeList }), [twitchLive, youtubeList])
@@ -330,13 +337,17 @@ export default function TvApp({ engines, sendNow, leave, onMessage, twitch = NEV
         quietSince.current = performance.now()
         const at = performance.now()
         if (message.type === 'context') setFavorites(message.favorites)
-        else if (message.type === 'twitch-sign-in') twitch.give(message.token, senderId)
+        else if (message.type === 'twitch-sign-in') twitch.give(message.token, senderId, message.browser)
         else if (message.type === 'lists') {
-          const { twitchLive: sentLive, youtube } = message
-          if (sentLive) setSentTwitch({ entries: sentLive, at: Date.now() })
-          if (youtube) setYoutubeList(youtube)
-        }
-        else if (message.type === 'watch') {
+          const { twitchLive: sentLive, youtube, browser } = message
+          if (sentLive) setSentTwitch({ entries: sentLive, at: Date.now(), from: senderId, browser })
+          if (youtube) setSentYoutube({ entries: youtube, from: senderId, browser })
+        } else if (message.type === 'forget') {
+          const asking: Giver = { from: senderId, browser: message.browser }
+          twitch.forget(senderId, message.browser)
+          setSentTwitch((sent) => (sent && sameGiver(sent, asking) ? null : sent))
+          setSentYoutube((sent) => (sent && sameGiver(sent, asking) ? null : sent))
+        } else if (message.type === 'watch') {
           tuner.tune(message.channel)
           handle({ type: 'taken' }, at)
         } else if (message.type === 'control') tuner.control(message.action, message.value)

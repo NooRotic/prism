@@ -23,10 +23,13 @@ declare namespace cast.framework {
     getPlayerManager(): PlayerManager
     start(options?: CastReceiverOptions): CastReceiverContext
     stop(): void
+    setLoggerLevel(level: number): void
     addCustomMessageListener(namespace: string, listener: (event: { data: unknown; senderId: string }) => void): void
     sendCustomMessage(namespace: string, senderId: string | undefined, data: unknown): void
     addEventListener(type: string, listener: (event: { senderId?: string }) => void): void
   }
+
+  const LoggerLevel: { DEBUG: number; VERBOSE: number; INFO: number; WARNING: number; ERROR: number; NONE: number }
 
   class CastReceiverOptions {
     customNamespaces?: Record<string, string>

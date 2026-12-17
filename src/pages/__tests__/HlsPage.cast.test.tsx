@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { useLayoutEffect, useState } from 'react'
 import HlsPage from '../HlsPage'
 import { useApp } from '../../contexts/AppContext'
+import { CastAccountContext, type CastAccount } from '../../components/cast/castAccountContext'
 import { CastContext, type CastApi } from '../../components/cast/castContext'
 import { FloatingVideoContext, type FloatingVideoControls } from '../../components/chat/floatingVideoContext'
 import { useStreamSnapshot } from '../../hooks/useStreamSnapshot'
@@ -29,7 +30,7 @@ vi.mock('../../components/streams/StreamGrid', () => ({
 const entry = (id: string, name: string, groups: number[] = [0]): StreamEntry => ({ id, name, groups, country: null, logo: null, kind: 'hls', pinned: false, state: 'working', url: `https://h.test/${id}.m3u8` })
 const LIST: StreamSnapshot = { generated: '', defaultId: 'aaa', groups: ['News'], streams: [entry('aaa', 'Alpha'), entry('bbb', 'Beta')] }
 
-const asked = { load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn(), watch: vi.fn(), sendLists: vi.fn(), sendKey: vi.fn(), control: vi.fn(), signIn: vi.fn() }
+const asked = { load: vi.fn(), start: vi.fn(), tune: vi.fn(), togglePause: vi.fn(), stop: vi.fn(), clearEnded: vi.fn(), offer: vi.fn(), watch: vi.fn(), sendLists: vi.fn(), sendKey: vi.fn(), control: vi.fn(), signIn: vi.fn(), forget: vi.fn() }
 const closeFloat = vi.fn()
 
 let setCast: (view: Partial<CastView>) => void
@@ -128,6 +129,76 @@ describe('the Cast button', () => {
       </CastContext>,
     )
     expect(castButton()).not.toBeNull()
+  })
+})
+
+describe('asking before the account goes along', () => {
+  const remember = vi.fn()
+  const renderAs = (mine: Partial<CastAccount>, floating = false) => {
+    const account: CastAccount = { signedIn: true, hasQueue: () => false, answer: 'ask', remember, askAgain: vi.fn(), ...mine }
+    return render(
+      <CastAccountContext value={account}>
+        <MemoryRouter initialEntries={['/hls-dash/aaa']}>
+          <Spy />
+          <Routes>
+            <Route path="hls-dash/:streamId?" element={<Harness first={{ available: true }} floating={floating} />} />
+          </Routes>
+        </MemoryRouter>
+      </CastAccountContext>,
+    )
+  }
+  const dialog = () => screen.queryByRole('dialog', { name: 'Cast to a TV' })
+  const ALPHA = [expect.objectContaining({ id: 'aaa' }), null]
+
+  it.each([
+    ['Cast with my account', true],
+    ['Cast without it', false],
+  ] as const)('%s remembers the answer and opens the picker from that same click', (name, share) => {
+    renderAs({}, true)
+    fireEvent.click(castButton() as HTMLElement)
+    expect(dialog()).toBeInTheDocument()
+    expect(asked.start).not.toHaveBeenCalled()
+    expect(closeFloat).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name }))
+    expect(remember).toHaveBeenCalledExactlyOnceWith(share)
+    expect(asked.start.mock.calls).toEqual([ALPHA])
+    expect(dialog()).toBeNull()
+  })
+
+  it('Cancel casts nothing and remembers nothing', () => {
+    renderAs({})
+    fireEvent.click(castButton() as HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(dialog()).toBeNull()
+    expect(asked.start).not.toHaveBeenCalled()
+    expect(remember).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an answer that shares', { answer: 'share' }],
+    ['an answer that keeps it', { answer: 'keep' }],
+    ['the profile still loading', { answer: 'wait' }],
+    ['nothing to send', { signedIn: false }],
+  ] as const)('with %s, Cast goes straight to the picker', (_name, mine) => {
+    renderAs(mine)
+    fireEvent.click(castButton() as HTMLElement)
+    expect(dialog()).toBeNull()
+    expect(asked.start.mock.calls).toEqual([ALPHA])
+  })
+
+  it('asks a signed-out viewer about their queue alone', () => {
+    renderAs({ signedIn: false, hasQueue: () => true })
+    fireEvent.click(castButton() as HTMLElement)
+    expect(dialog()).toHaveTextContent('PRISM will send your Catch up queue to the TV you pick.')
+  })
+
+  it('a cast that Chrome’s own menu starts meanwhile takes the question away for good', () => {
+    renderAs({})
+    fireEvent.click(castButton() as HTMLElement)
+    setCast(CONNECTED)
+    expect(dialog()).toBeNull()
+    setCast({ available: true })
+    expect(dialog()).toBeNull()
   })
 })
 

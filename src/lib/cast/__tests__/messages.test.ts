@@ -208,6 +208,27 @@ describe('the Twitch sign-in', () => {
   })
 })
 
+describe('forget', () => {
+  it('carries the browser that asks, as the account and the lists do: only a well-formed one', () => {
+    const browser = '0123456789abcdef0123456789abcdef'
+    const youtube = [{ videoId: 'aqz-KE-bpKQ', name: 'Big Buck Bunny', live: false, logo: null }]
+    const sent = [{ v: 1, type: 'forget' }, { v: 1, type: 'twitch-sign-in', token: null }, { v: 1, type: 'lists', youtube }]
+    for (const message of sent) {
+      expect(parseToTv({ ...message, browser })).toEqual({ ...message, browser })
+      for (const bad of ['', 'abc', 'a'.repeat(65), '<b>0123456789abcdef</b>', 42, null]) expect(parseToTv({ ...message, browser: bad })).toEqual(message)
+    }
+  })
+
+  it('leaves out anything else sent with it', () => {
+    expect(parseToTv({ v: 1, type: 'forget', token: 'abcdefghij0123456789abcdefghij' })).toEqual({ v: 1, type: 'forget' })
+    expect(parseToTv({ v: 2, type: 'forget' })).toBeNull()
+  })
+
+  it('is one of the messages a TV can say it takes', () => {
+    expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in', 'forget'] })?.accepts).toEqual(['twitch-sign-in', 'forget'])
+  })
+})
+
 describe('caps.accepts', () => {
   it('keeps only the messages PRISM knows', () => {
     expect(parseCaps({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in', 'other', 7] })).toEqual({ v: 1, type: 'caps', tv: 2, kinds: ['hls'], accepts: ['twitch-sign-in'] })

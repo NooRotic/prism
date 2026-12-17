@@ -8,6 +8,7 @@ import { getMyChannel, listSubscriptions } from '../../../lib/catchupApi'
 import { setAccount, setSubscriptions } from '../../../lib/catchupStore'
 import { GoogleAuthError, isGoogleAuthConfigured, requestYoutubeReadToken } from '../../../lib/googleYoutubeAuth'
 import type { TwitchUser } from '../../../types/twitch'
+import { CastAccountContext, type CastAccount } from '../../cast/castAccountContext'
 import { Header } from '../Header'
 
 vi.mock('../../../hooks/useTwitchAuth', () => ({ useTwitchAuth: vi.fn() }))
@@ -293,6 +294,47 @@ describe('Accounts: the debug toggle', () => {
     expect(within(row()).getByText('Debug overlay')).toBeInTheDocument()
     await userEvent.click(toggle)
     expect(screen.getByTestId('debug-state')).toHaveTextContent('on')
+  })
+})
+
+describe('Accounts: casting', () => {
+  const casting = () => within(row()).queryByRole('region', { name: 'Casting' })
+  const renderWith = (answer: CastAccount['answer'], signedIn = true) => {
+    const askAgain = vi.fn()
+    render(
+      <CastAccountContext value={{ signedIn, hasQueue: () => false, answer, remember: vi.fn(), askAgain }}>
+        <MemoryRouter initialEntries={['/hls-dash']}>
+          <AppProvider>
+            <Header />
+          </AppProvider>
+        </MemoryRouter>
+      </CastAccountContext>,
+    )
+    return askAgain
+  }
+
+  it.each([
+    ['share', 'Your account goes to the TV'],
+    ['keep', 'Your account stays off the TV'],
+  ] as const)('says what was answered (%s), and asks again when told to', async (answer, words) => {
+    const askAgain = renderWith(answer)
+    await userEvent.click(pill())
+    expect(casting()).toHaveTextContent(words)
+    await userEvent.click(within(casting() as HTMLElement).getByRole('button', { name: 'Ask me again' }))
+    expect(askAgain).toHaveBeenCalledOnce()
+  })
+
+  it('signed out, the answer was about the queue', async () => {
+    renderWith('share', false)
+    await userEvent.click(pill())
+    expect(casting()).toHaveTextContent('Your Catch up queue goes to the TV')
+  })
+
+  it.each(['ask', 'wait'] as const)('is not there without an answer for this account (%s)', async (answer) => {
+    renderWith(answer)
+    await userEvent.click(pill())
+    expect(twitchEntry()).toBeInTheDocument()
+    expect(casting()).toBeNull()
   })
 })
 

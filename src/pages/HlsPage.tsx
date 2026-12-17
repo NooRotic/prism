@@ -14,7 +14,9 @@ import { filterStreams, groupCounts } from '../lib/streamFilter'
 import { resolveSnapshotStream, resolveStreamSource, type StreamSource } from '../lib/streamSource'
 import type { StreamEntry } from '../lib/streamsApi'
 import type { FramedSource } from '../lib/floatingVideo'
+import { useCastAccount } from '../components/cast/castAccountContext'
 import CastButton from '../components/cast/CastButton'
+import CastConsentDialog from '../components/cast/CastConsentDialog'
 import CastPanel, { CastEndedPanel } from '../components/cast/CastPanel'
 import { useCast } from '../components/cast/castContext'
 import FloatingPanel from '../components/chat/FloatingPanel'
@@ -284,6 +286,15 @@ export default function HlsPage() {
     const choice = choiceNow()
     if (choice) startCast(choice.stream, choice.group)
   }
+  // The Cast button asks first when something of the viewer's account would go along and they have not answered for it. A cast
+  // that starts another way meanwhile (Chrome's own menu) sends none of it, and the question goes: the cast panel has it then.
+  const { signedIn, hasQueue, answer, remember } = useCastAccount()
+  const [asking, setAsking] = useState(false)
+  if (asking && connected) setAsking(false)
+  const pressCast = () => {
+    if (answer === 'ask' && (signedIn || hasQueue())) setAsking(true)
+    else startCasting()
+  }
   // Chrome's own Cast menu can start a cast of this page too.
   const latestChoice = useRef(choiceNow)
   useLayoutEffect(() => {
@@ -387,7 +398,7 @@ export default function HlsPage() {
   )
 
   const castButton =
-    source && cast.available ? <CastButton reason={castReason(source)} connecting={cast.connecting} onStart={startCasting} /> : null
+    source && cast.available ? <CastButton reason={castReason(source)} connecting={cast.connecting} onStart={pressCast} /> : null
 
   // Links made while the paste box sent streams to this page (`/hls-dash?url=...`) still work: the custom path plays them.
   const pastedUrl = streamId ? null : searchParams.get('url')
@@ -395,6 +406,20 @@ export default function HlsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1500px] px-4 pt-4 pb-10 md:px-6">
+      {asking && (
+        <CastConsentDialog
+          signedIn={signedIn}
+          hasQueue={hasQueue()}
+          device={null}
+          onAnswer={(share) => {
+            // All in this one click: Chrome opens its picker for nothing less.
+            setAsking(false)
+            remember(share)
+            startCasting()
+          }}
+          onCancel={() => setAsking(false)}
+        />
+      )}
       <div ref={playerAnchor} className="flex scroll-mt-20 flex-col gap-4 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1">
           {connected ? (

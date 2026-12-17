@@ -33,7 +33,7 @@ export const TV_KINDS: ChannelKind[] = ['hls', 'dash', 'twitch', 'twitch-vod', '
 /** Entries per list in a `lists` message: about 20 KB, well under Cast's 64 KB. */
 export const MAX_LIST = 200
 /** The extra messages a TV can say it takes, in its caps; a sender sends one only to a TV that names it. */
-export const TV_ACCEPTS = ['twitch-sign-in'] as const
+export const TV_ACCEPTS = ['twitch-sign-in', 'forget'] as const
 export type TvAccept = (typeof TV_ACCEPTS)[number]
 
 /** TV to PRISM: what is on. A phase 1 TV sends only v, type, id, name and state. */
@@ -71,6 +71,7 @@ export interface ListsMessage {
   type: 'lists'
   twitchLive?: TwitchListEntry[]
   youtube?: YoutubeListEntry[]
+  browser?: string
 }
 
 /** PRISM to TV: a key of the remote panel, taken as one press. */
@@ -107,10 +108,24 @@ export interface TwitchSignInMessage {
   v: 1
   type: 'twitch-sign-in'
   token: string | null
+  browser?: string
+}
+
+/**
+ * PRISM to TV: this browser has no yes (any more) for its viewer's account on a TV. Everything it gave of the account goes: the
+ * sign-in, the live list the TV fetched with it, and the two lists it sent; nobody else's. What plays goes on.
+ *
+ * `browser`, here and on the two messages that give, is the browser's random name (castBrowser.ts): a reloaded page or another
+ * tab is another Cast sender, and the name is how the TV knows it again. Without one, only the same sender's things go.
+ */
+export interface ForgetMessage {
+  v: 1
+  type: 'forget'
+  browser?: string
 }
 
 /** Everything the TV accepts from PRISM on the namespace. */
-export type ToTv = ContextMessage | WatchMessage | ListsMessage | KeyMessage | ControlMessage | TwitchSignInMessage
+export type ToTv = ContextMessage | WatchMessage | ListsMessage | KeyMessage | ControlMessage | TwitchSignInMessage | ForgetMessage
 
 /** PRISM to TV: the viewer's stars changed. */
 export interface ContextMessage {
@@ -175,6 +190,7 @@ const VOD_PATTERN = /^[0-9]{6,12}$/
 /** Twitch's tokens are 30 lowercase letters and digits today; the range leaves room for a change. */
 const TOKEN_PATTERN = /^[A-Za-z0-9]{20,64}$/
 const YOUTUBE_PATTERN = /^[A-Za-z0-9_-]{11}$/
+const BROWSER_PATTERN = /^[0-9a-f]{32}$/
 const MAX_NAME = 100
 /** The only places a Twitch or YouTube picture may come from. */
 const LOGO_HOSTS: ReadonlySet<string> = new Set(['static-cdn.jtvnw.net', 'i.ytimg.com', 'yt3.ggpht.com'])
@@ -220,6 +236,9 @@ const positionOf = (raw: unknown): number => (typeof raw === 'number' && Number.
 export const isLogin = (value: unknown): value is string => typeof value === 'string' && LOGIN_PATTERN.test(value)
 export const isVodId = (value: unknown): value is string => typeof value === 'string' && VOD_PATTERN.test(value)
 export const isYoutubeId = (value: unknown): value is string => typeof value === 'string' && YOUTUBE_PATTERN.test(value)
+export const isBrowserName = (value: unknown): value is string => typeof value === 'string' && BROWSER_PATTERN.test(value)
+/** The browser a message names, as a part of that message; a malformed one is left out. */
+const browserOf = (value: unknown): { browser?: string } => (isBrowserName(value) ? { browser: value } : {})
 
 /** A Twitch or YouTube channel as an object (inside a message): never an address, so never an HLS or DASH stream. */
 export function parseChannel(raw: unknown): EmbedChannel | null {
@@ -357,7 +376,7 @@ export function parseToTv(raw: unknown): ToTv | null {
     const twitchLive = listOf(rec.twitchLive, twitchEntry, (e) => e.login)
     const youtube = listOf(rec.youtube, youtubeEntry, (e) => e.videoId)
     if (!twitchLive && !youtube) return null
-    return { v: 1, type: 'lists', ...(twitchLive ? { twitchLive } : {}), ...(youtube ? { youtube } : {}) }
+    return { v: 1, type: 'lists', ...(twitchLive ? { twitchLive } : {}), ...(youtube ? { youtube } : {}), ...browserOf(rec.browser) }
   }
   if (rec.type === 'key') {
     const key = oneOf(REMOTE_KEYS, rec.key)
@@ -370,8 +389,9 @@ export function parseToTv(raw: unknown): ToTv | null {
   }
   if (rec.type === 'twitch-sign-in') {
     const { token } = rec
-    return token === null || (typeof token === 'string' && TOKEN_PATTERN.test(token)) ? { v: 1, type: 'twitch-sign-in', token } : null
+    return token === null || (typeof token === 'string' && TOKEN_PATTERN.test(token)) ? { v: 1, type: 'twitch-sign-in', token, ...browserOf(rec.browser) } : null
   }
+  if (rec.type === 'forget') return { v: 1, type: 'forget', ...browserOf(rec.browser) }
   return null
 }
 

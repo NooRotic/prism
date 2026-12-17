@@ -101,6 +101,8 @@ function startOnTv(): void {
   // Twitch and YouTube are not Cast media, so Cast's own idle close would end a playing embed; the TV closes itself
   // instead when idle (idle.ts, TvApp).
   options.disableIdleTimeout = true
+  // Errors only: at its fullest, Cast's own log prints every message it receives, and one of them carries the viewer's Twitch token.
+  context.setLoggerLevel(framework.LoggerLevel.ERROR)
   context.start(options)
 }
 
